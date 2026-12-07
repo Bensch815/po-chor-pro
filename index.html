@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#3b3226">
+  <title>Po-Chor-Pro</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <!-- iPad/iPhone: Symbol und Vollbild beim „Zum Home-Bildschirm“ -->
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Po-Chor-Pro">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <!-- Bibliothek -->
+  <main id="library">
+    <header class="lib-head">
+      <h1>Po-Chor-Pro</h1>
+      <div class="lib-actions">
+        <button class="btn primary big" id="btn-jump">Lied-Nr.</button>
+        <button class="btn big" id="btn-search">Titel suchen</button>
+        <button class="btn" id="btn-settings">Einstellungen</button>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab on" data-tab="books">Bücher</button>
+      <button class="tab" data-tab="setlists">Setlisten</button>
+    </nav>
+
+    <section id="tab-books" class="tabpane">
+      <div class="row">
+        <label class="btn primary">PDF importieren
+          <input type="file" id="file-input" accept="application/pdf" multiple hidden>
+        </label>
+        <button class="btn" id="btn-scan">📷 Noten fotografieren</button>
+      </div>
+      <div id="book-list"></div>
+    </section>
+
+    <section id="tab-setlists" class="tabpane" hidden>
+      <div class="row">
+        <button class="btn primary" id="btn-new-setlist">Neue Setlist</button>
+      </div>
+      <ul id="setlist-list" class="cards"></ul>
+    </section>
+
+    <section id="setlist-edit" class="tabpane" hidden></section>
+  </main>
+
+  <!-- Notenansicht -->
+  <section id="viewer" hidden>
+    <canvas id="sheet"></canvas>
+    <div id="vstatus" class="vstatus"></div>
+
+    <button id="vlearn" class="vlearn" hidden></button>
+
+    <div id="vslider" class="vslider" hidden>
+      <div id="vs-peek" class="vs-peek" hidden><canvas></canvas><span></span></div>
+      <input type="range" id="vs-range" min="1" max="1" step="1" value="1" aria-label="Seite wählen">
+      <span id="vs-label" class="vs-label"></span>
+    </div>
+
+    <div id="vbar" class="vbar" hidden>
+      <button class="btn" id="vb-close">← Bibliothek</button>
+      <button class="btn primary" id="vb-jump">Lied-Nr.</button>
+      <button class="btn" id="vb-search">Titel</button>
+      <div class="seg">
+        <button class="btn" data-mode="page">Seite</button>
+        <button class="btn" data-mode="two">2-Stufen</button>
+        <button class="btn" data-mode="line">Zeile</button>
+      </div>
+      <button class="btn" id="vb-spielfolge">Spielfolge</button>
+      <button class="btn" id="vb-edit">✎ Vorbereiten</button>
+      <button class="btn" id="vb-eg">Andere Sätze</button>
+      <button class="btn" id="vb-setlist">+ Setlist</button>
+      <button class="btn" id="vb-scanpdf">Scanner-PDF</button>
+      <button class="btn" id="vb-audio">♫ Aufnahme</button>
+      <button class="btn" id="vb-metro">Metronom</button>
+      <button class="btn" id="vb-hide">✕</button>
+    </div>
+
+    <div id="ebar" class="ebar" hidden>
+      <div class="ebar-row">
+        <button class="btn" id="eb-prev">◀</button>
+        <button class="btn tool-repeat" data-tool="repeat">Wiederholung</button>
+        <button class="btn tool-nav" data-tool="nav">Sprungzeichen</button>
+        <button class="btn tool-piece" data-tool="piece">Liedanfang</button>
+        <button class="btn" id="eb-flow" hidden>D.C./D.S.-Assistent</button>
+        <button class="btn" data-tool="erase">Löschen</button>
+        <button class="btn" id="eb-next">▶</button>
+        <button class="btn" id="eb-move" title="Leiste oben/unten">⇅</button>
+        <button class="btn primary" id="eb-done">Fertig</button>
+      </div>
+      <div class="ebar-row">
+        <button class="btn tool-ink" data-tool="pen">✎ Stift</button>
+        <button class="btn tool-ink" data-tool="hl">Marker</button>
+        <button class="btn tool-ink" data-tool="rub">Radierer</button>
+        <button class="btn tool-ink" data-tool="rect">▭ Abdecken</button>
+        <button class="btn tool-ink" data-tool="text">T Text</button>
+        <button class="btn tool-ink" data-tool="stamp">♩ Zeichen</button>
+        <button class="btn tool-ink" data-tool="copy">⧉ Kopieren</button>
+        <button class="btn tool-ink" data-tool="paste">Einfügen</button>
+        <button class="btn tool-play" data-tool="play">♪ Vorspielen</button>
+        <button class="btn" id="eb-undo" title="Rückgängig">↶</button>
+        <button class="btn" id="eb-redo" title="Wiederholen">↷</button>
+      </div>
+      <div class="ebar-row" id="eb-style" hidden>
+        <span id="eb-colors" class="swatches"></span>
+        <div class="seg" id="eb-sizes">
+          <button class="btn small" data-size="s">klein</button>
+          <button class="btn small" data-size="m">mittel</button>
+          <button class="btn small" data-size="l">groß</button>
+        </div>
+      </div>
+      <div id="eb-hint" class="eb-hint"></div>
+    </div>
+  </section>
+
+  <script src="js/version.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

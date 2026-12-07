@@ -1,0 +1,17 @@
+{
+  "name": "Po-Chor-Pro – Noten für den Posaunenchor",
+  "short_name": "Po-Chor-Pro",
+  "description": "Notenanzeige für den Posaunenchor",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#f6f2ea",
+  "theme_color": "#3b3226",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
