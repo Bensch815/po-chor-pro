@@ -84,7 +84,7 @@ import { buildScannerPages, canvasToGray } from './spielfolge.js';
 import { egIndex, egHits, egDialog, baseNum, egOfTitle } from './eg.js';
 import { openPageManager } from './pages.js';
 import { forgetAudios, addRecording } from './audio.js';
-import { exportShareDialog, importShare, applyPending } from './share.js';
+import { exportShareDialog, importShare, applyPending, checkPdfsDialog } from './share.js';
 import { titleSearchDialog } from './search.js';
 import { openScanner } from './scan.js';
 
@@ -910,7 +910,8 @@ async function settingsDialog() {
       el('button', { class: 'btn', onclick: async () => { const f = await pickFile(el('input', { type: 'file', accept: '.zip,application/zip' })); if (f && await importShare(f)) await refresh(); } }, 'Teilen-Paket einlesen')),
     el('hr'),
     el('div', { class: 'row' },
-      el('button', { class: 'btn', onclick: () => resetBands() }, 'Zeilenerkennung neu berechnen')));
+      el('button', { class: 'btn', onclick: () => resetBands() }, 'Zeilenerkennung neu berechnen'),
+      el('button', { class: 'btn', onclick: () => checkPdfsDialog() }, 'PDFs prüfen')));
   await dialog({ title: 'Einstellungen', body, buttons: [{ label: 'Fertig', value: true, primary: true }] });
   document.removeEventListener('keydown', onKey, true);
 }

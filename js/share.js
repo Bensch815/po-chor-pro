@@ -231,3 +231,45 @@ export async function importShare(file) {
   });
   return true;
 }
+
+// ---------- PDFs prüfen (Fehlersuche, z. B. auf dem iPad) ----------
+// Zeigt je Buch Größe, Prüfsumme und ob sich jede Seite öffnen lässt. Gleiche Prüfsumme auf zwei Geräten
+// = gleiche Datei; dann liegt ein Fehler am Gerät, nicht an der Datei.
+export async function checkPdfsDialog() {
+  const { openPdfData } = await import('./pdf.js');
+  const list = el('ul', { class: 'share-list' });
+  const ua = navigator.userAgent.match(/(iPad|iPhone|Android|Windows|Mac OS X)[^;)]*/);
+  const head = el('p', { class: 'meta' }, `${self.APP_VERSION || ''} · ${ua ? ua[0].replace(/_/g, '.') : navigator.platform}`);
+  let stop = false;
+  const run = async () => {
+    for (const b of await listBooks()) {
+      if (stop) return;
+      const li = el('li', {}, `${b.name}: wird geprüft …`);
+      list.append(li);
+      const f = b.missing ? null : await db.get('files', b.id);
+      if (!f) { li.textContent = `${b.name}: keine PDF gespeichert`; continue; }
+      const crc = (await crc32(f)).toString(16).padStart(8, '0').toUpperCase();
+      const info = `${b.name}: ${(f.size / 1e6).toFixed(2)} MB · Prüfsumme ${crc}`;
+      let doc = null;
+      try {
+        doc = await openPdfData(new Uint8Array(await f.arrayBuffer()));
+        const bad = [];
+        for (let p = 1; p <= doc.numPages && !stop; p++) {
+          try { await doc.getPage(p); } catch (e) { bad.push(p); if (bad.length === 1) li.dataset.err = e.message; }
+          if (p % 25 === 0) li.textContent = `${info} · Seite ${p}/${doc.numPages} …`;
+        }
+        const pages = doc.numPages === b.pages ? `${doc.numPages} Seiten` : `${doc.numPages} Seiten (erwartet ${b.pages})`;
+        li.textContent = bad.length
+          ? `✗ ${info} · ${pages} · ${bad.length} Seiten fehlerhaft, erste: ${bad[0]} (${li.dataset.err})`
+          : `✓ ${info} · ${pages} in Ordnung`;
+        if (bad.length) li.className = 'sf-warn';
+      } catch (e) {
+        li.textContent = `✗ ${info} · lässt sich nicht öffnen: ${e.message}`; li.className = 'sf-warn';
+      } finally { if (doc) doc.destroy(); }
+    }
+    list.append(el('li', { class: 'meta' }, 'Fertig.'));
+  };
+  run();
+  await dialog({ title: 'PDFs prüfen', body: el('div', {}, head, list), buttons: [{ label: 'Schließen', value: null }] });
+  stop = true;
+}
