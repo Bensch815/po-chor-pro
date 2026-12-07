@@ -1,6 +1,6 @@
 // Speicherung im Browser (IndexedDB).
 // Stores:
-//   files     – PDF-Dateien als Blob, Schlüssel = Buch-ID
+//   files     – PDF-Dateien als Blob (in Safari als ArrayBuffer), Schlüssel = Buch-ID
 //   books     – Buchdaten: Name, Seitenzahl, Register, Marken, Klammern …
 //   bands     – erkannte Notenzeilen pro Buch (Cache, jederzeit neu berechenbar)
 //   setlists  – Setlisten
@@ -41,9 +41,24 @@ async function tx(store, mode, fn) {
   });
 }
 
+// Safari (iPad/iPhone/Mac) vertauscht in IndexedDB gespeicherte Blobs: beim Lesen kommt der Inhalt
+// einer anderen Datei zurück. Dort werden Dateien deshalb als reine Daten (ArrayBuffer) abgelegt.
+const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+export const appleWebKit = /iPad|iPhone|iPod|Macintosh/.test(ua) && /AppleWebKit/.test(ua) && !/Chrome\/|Chromium\/|Firefox\/|Edg\//.test(ua);
+
+async function pack(store, value) {
+  if (store === 'files' && appleWebKit && value instanceof Blob) return { __ab: await value.arrayBuffer(), type: value.type };
+  return value;
+}
+function unpack(value) {
+  return value && value.__ab instanceof ArrayBuffer ? new Blob([value.__ab], { type: value.type || '' }) : value;
+}
+
 export const db = {
-  get: (store, key) => tx(store, 'readonly', (s) => s.get(key)),
-  put: (store, key, value) => tx(store, 'readwrite', (s) => s.put(value, key)),
+  get: async (store, key) => unpack(await tx(store, 'readonly', (s) => s.get(key))),
+  // gespeichert als Blob (false) oder als reine Daten (true)?
+  isRaw: async (store, key) => { const v = await tx(store, 'readonly', (s) => s.get(key)); return !!(v && v.__ab); },
+  put: async (store, key, value) => { const v = await pack(store, value); return tx(store, 'readwrite', (s) => s.put(v, key)); },
   del: (store, key) => tx(store, 'readwrite', (s) => s.delete(key)),
   async all(store) {
     const dbi = await open();

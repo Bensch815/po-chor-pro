@@ -84,7 +84,7 @@ import { buildScannerPages, canvasToGray } from './spielfolge.js';
 import { egIndex, egHits, egDialog, baseNum, egOfTitle } from './eg.js';
 import { openPageManager } from './pages.js';
 import { forgetAudios, addRecording } from './audio.js';
-import { exportShareDialog, importShare, applyPending, checkPdfsDialog } from './share.js';
+import { exportShareDialog, importShare, applyPending, checkPdfsDialog, crc32 } from './share.js';
 import { titleSearchDialog } from './search.js';
 import { openScanner } from './scan.js';
 
@@ -197,7 +197,8 @@ async function importPdf(blob, filename, kind = 'book') {
     const old = await db.get('files', id);
     const hadFile = !!old;
     if (book && hadFile) {
-      if (old.size === data.length) { toast('Dieses Buch ist schon vorhanden.'); return id; }
+      const fresh = new Blob([data], { type: 'application/pdf' });
+      if (old.size === data.length && await crc32(old) === await crc32(fresh)) { toast('Dieses Buch ist schon vorhanden.'); return id; }
       // gleiches Buch, aber gespeicherte Datei weicht ab (z. B. beschädigt): ersetzen, Register usw. bleiben
       await db.put('files', id, new Blob([data], { type: 'application/pdf' }));
       forgetDoc(id); await forgetBands(id);

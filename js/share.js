@@ -14,7 +14,7 @@ import { forgetBands } from './lines.js';
 
 // ---------- ZIP (ohne Kompression; PDFs sind ohnehin schon komprimiert) ----------
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-async function crc32(blob) {
+export async function crc32(blob) {
   let c = 0xffffffff;
   const CH = 8 << 20;
   for (let o = 0; o < blob.size; o += CH) {
@@ -249,7 +249,8 @@ export async function checkPdfsDialog() {
       const f = b.missing ? null : await db.get('files', b.id);
       if (!f) { li.textContent = `${b.name}: keine PDF gespeichert`; continue; }
       const crc = (await crc32(f)).toString(16).padStart(8, '0').toUpperCase();
-      const info = `${b.name}: ${(f.size / 1e6).toFixed(2)} MB · Prüfsumme ${crc}`;
+      const raw = await db.isRaw('files', b.id);
+      const info = `${b.name}: ${(f.size / 1e6).toFixed(2)} MB · Prüfsumme ${crc} · ${raw ? 'Daten' : 'Blob'}`;
       let doc = null;
       try {
         doc = await openPdfData(new Uint8Array(await f.arrayBuffer()));
