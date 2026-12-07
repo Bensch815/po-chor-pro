@@ -100,7 +100,10 @@ h2 { font-size: 1.2rem; margin: 0 0 .8rem; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* Notenansicht */
-#viewer { position: fixed; inset: 0; background: #fff; z-index: 10; touch-action: none; }
+/* top: auf dem iPad (App vom Home-Bildschirm) erst unter der Statusleiste beginnen – iPadOS legt dort einen
+   Unschärfe-Streifen über den Inhalt. Anderswo ist der Wert 0. */
+#viewer { position: fixed; inset: 0; top: calc(env(safe-area-inset-top, 0px) * 1.5); background: #fff; z-index: 10; touch-action: none; }
+#viewer::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: calc(env(safe-area-inset-top, 0px) * 1.5); background: #fff; }
 #sheet { display: block; touch-action: none; }
 .vstatus {
   position: absolute; left: 0; right: 0; bottom: 0; height: 30px; line-height: 30px;
