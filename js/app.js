@@ -194,9 +194,15 @@ async function importPdf(blob, filename, kind = 'book') {
     const pages = doc.numPages;
     doc.destroy();
     let book = await getBook(id);
-    const hadFile = !!(await db.get('files', id));
+    const old = await db.get('files', id);
+    const hadFile = !!old;
     if (book && hadFile) {
-      toast('Dieses Buch ist schon vorhanden.');
+      if (old.size === data.length) { toast('Dieses Buch ist schon vorhanden.'); return id; }
+      // gleiches Buch, aber gespeicherte Datei weicht ab (z. B. beschädigt): ersetzen, Register usw. bleiben
+      await db.put('files', id, new Blob([data], { type: 'application/pdf' }));
+      forgetDoc(id); await forgetBands(id);
+      toast(`„${book.name}“: PDF-Datei erneuert (Register und Zeichen bleiben)`, 3500);
+      await refresh();
       return id;
     }
     await db.put('files', id, new Blob([data], { type: 'application/pdf' }));

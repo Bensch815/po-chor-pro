@@ -31,10 +31,21 @@ async function allTitles() {
   const out = [];
   for (const b of await listBooks()) {
     if (b.missing) continue;
-    for (const e of b.register) if (e.title) out.push({ book: b, title: e.title, num: e.num, page: e.page, y: e.y || 0 });
-    for (const e of b.toc || []) out.push({ book: b, title: e.t, page: e.page, y: e.y || 0 });
+    const reg = b.register.filter((e) => e.title);
+    const regKeys = reg.map((e) => normTitle(e.title));
+    const byNum = new Map(b.register.map((e) => [String(e.num), e]));
+    for (const [i, e] of reg.entries()) out.push({ book: b, title: e.title, num: e.num, page: e.page, y: e.y || 0, key: regKeys[i] });
+    // Inhaltsverzeichnis: Seitenzahlen sind abgelesen und manchmal falsch. Steht das Lied auch im
+    // Register (gleiche Nummer in Klammern oder gleicher Titel), gilt die Seite aus dem Register.
+    for (const e of b.toc || []) {
+      const m = String(e.t).match(/\((\d{1,3})\)\s*$/);
+      const key = normTitle(String(e.t).replace(/\(\d{1,3}\)\s*$/, ''));
+      const hit = (m && byNum.get(m[1])) || (key.length >= 6 && reg[regKeys.findIndex((k) => k.length >= 6 && (k.startsWith(key) || key.startsWith(k)))]);
+      if (hit && hit.title) continue;   // schon über das Register gefunden
+      if (hit) { out.push({ book: b, title: e.t, num: hit.num, page: hit.page, y: hit.y || 0, key: normTitle(e.t) }); continue; }
+      out.push({ book: b, title: e.t, page: e.page, y: e.y || 0, key: normTitle(e.t) });
+    }
   }
-  for (const o of out) o.key = normTitle(o.title);
   return out;
 }
 

@@ -9,6 +9,8 @@ import { db } from './db.js';
 import { listBooks, getBook, saveBook, emptyBook, sortRegister, getSettings, saveSettings } from './store.js';
 import { el, toast, dialog } from './ui.js';
 import { shareOrDownload } from './export.js';
+import { forgetDoc } from './pdf.js';
+import { forgetBands } from './lines.js';
 
 // ---------- ZIP (ohne Kompression; PDFs sind ohnehin schon komprimiert) ----------
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -52,7 +54,7 @@ async function makeZip(files, onProgress) {   // files: [{name, blob}]
   return new Blob([...parts, ...central, e.buffer], { type: 'application/zip' });
 }
 
-async function readZip(file) {   // → Map name → Blob (nur unkomprimierte Einträge)
+async function readZip(file) {   // → Map name → Blob mit .crc/.want (nur unkomprimierte Einträge)
   const tailLen = Math.min(file.size, 66000);
   const tail = new DataView(await file.slice(file.size - tailLen).arrayBuffer());
   let p = -1;
@@ -64,14 +66,14 @@ async function readZip(file) {   // → Map name → Blob (nur unkomprimierte Ei
   const out = new Map();
   for (let i = 0, q = 0; i < n; i++) {
     if (cd.getUint32(q, true) !== 0x02014b50) throw new Error('ZIP beschädigt');
-    const method = cd.getUint16(q + 10, true), size = cd.getUint32(q + 20, true);
+    const method = cd.getUint16(q + 10, true), crc = cd.getUint32(q + 16, true), size = cd.getUint32(q + 20, true);
     const nl = cd.getUint16(q + 28, true), xl = cd.getUint16(q + 30, true), cl = cd.getUint16(q + 32, true), lo = cd.getUint32(q + 42, true);
     const name = dec.decode(new Uint8Array(cd.buffer, q + 46, nl));
     q += 46 + nl + xl + cl;
     const lh = new DataView(await file.slice(lo, lo + 30).arrayBuffer());
     const start = lo + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
     if (method !== 0) { out.set(name, null); continue; }   // nicht von dieser App gepackt
-    out.set(name, file.slice(start, start + size));
+    out.set(name, Object.assign(file.slice(start, start + size), { crc, want: size }));
   }
   return out;
 }
@@ -175,20 +177,34 @@ export async function importShare(file) {
   let pack = null;
   try { pack = j && JSON.parse(await j.text()); } catch (_) {}
   if (!pack || pack.typ !== 'po-chor-paket') { toast('Kein Teilen-Paket von Po-Chor-Pro.'); return false; }
-  let neu = 0, ergaenzt = 0, wartet = 0;
+  let neu = 0, ergaenzt = 0, wartet = 0, repariert = 0;
+  const kaputt = [];
   const pending = (await db.get('settings', 'sharePending')) || {};
   for (const [i, e] of pack.buecher.entries()) {
     toast(`Paket wird eingelesen … ${i + 1}/${pack.buecher.length}`, 1500);
     let book = await getBook(e.id);
-    const hasFile = !!(await db.get('files', e.id));
-    const pdf = e.pdf ? entries.get(e.pdf) : null;
+    const stored = await db.get('files', e.id);
+    let hasFile = !!stored;
+    const part = e.pdf ? entries.get(e.pdf) : null;
+    // PDF aus dem Paket ganz in den Speicher lesen und mit der Prüfsumme vergleichen
+    // (Safari speichert Ausschnitte einer Datei sonst unzuverlässig)
+    let pdf = null, fixed = false;
+    if (part) {
+      const bytes = await part.arrayBuffer();
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      if (bytes.byteLength !== part.want || await crc32(blob) !== part.crc) { kaputt.push(e.name); continue; }
+      pdf = blob;
+      // vorhandene PDF beschädigt (z. B. von einem früheren Einlesen)? Dann ersetzen
+      if (stored && (stored.size !== part.want || await crc32(stored) !== part.crc)) { hasFile = false; repariert++; fixed = true; }
+    }
     if (!hasFile && pdf) {
-      await db.put('files', e.id, new Blob([pdf], { type: 'application/pdf' }));
+      await db.put('files', e.id, pdf);
+      forgetDoc(e.id); if (fixed) await forgetBands(e.id);
       if (!book) { book = emptyBook(e.id, e.name, e.pages); book.kind = e.kind === 'heft' ? 'heft' : 'book'; }
       book.missing = false;
       mergeInto(book, e);
       await saveBook(book);
-      neu++;
+      if (!fixed) neu++;
     } else if (book && hasFile) {
       if (mergeInto(book, e)) { await saveBook(book); ergaenzt++; }
     } else {
@@ -207,7 +223,9 @@ export async function importShare(file) {
   await dialog({
     title: 'Teilen-Paket eingelesen',
     body: el('div', {},
-      el('p', {}, [neu ? `${neu} ${neu === 1 ? 'Heft' : 'Hefte'} neu angelegt.` : '', ergaenzt ? `${ergaenzt} vorhandene ergänzt (Register, Zeichen).` : '', (!neu && !ergaenzt && !wartet) ? 'Alles war schon vorhanden.' : ''].filter(Boolean).join(' ')),
+      kaputt.length ? el('p', { class: 'sf-warn' }, `Beschädigt im Paket (nicht übernommen): ${kaputt.join(', ')}. Bitte das Paket neu erstellen und erneut senden.`) : null,
+      repariert ? el('p', {}, `${repariert} beschädigte ${repariert === 1 ? 'PDF wurde' : 'PDFs wurden'} durch die Fassung aus dem Paket ersetzt.`) : null,
+      el('p', {}, [neu ? `${neu} ${neu === 1 ? 'Heft' : 'Hefte'} neu angelegt.` : '', ergaenzt ? `${ergaenzt} vorhandene ergänzt (Register, Zeichen).` : '', (!neu && !ergaenzt && !wartet && !repariert && !kaputt.length) ? 'Alles war schon vorhanden.' : ''].filter(Boolean).join(' ')),
       wartet ? el('p', {}, `${wartet} ${wartet === 1 ? 'Heft fehlt' : 'Hefte fehlen'} hier noch als PDF. Sobald du ${wartet === 1 ? 'es' : 'sie'} importierst, wird das Register automatisch übernommen – egal, wie die Datei heißt:`) : null,
       wartet ? el('ul', {}, ...names.map((n) => el('li', {}, n))) : null),
   });
