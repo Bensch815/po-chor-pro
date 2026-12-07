@@ -101,7 +101,7 @@ const viewer = new Viewer($('#viewer'), {
 async function init() {
   // In der Android-App stecken alle Dateien schon in der APK: kein Offline-Speicher nötig
   if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.PoChorNative) {
-    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch((e) => console.warn('SW', e));
   }
   requestPersistence();
   for (const t of document.querySelectorAll('.tab')) t.onclick = () => showTab(t.dataset.tab);

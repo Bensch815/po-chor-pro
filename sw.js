@@ -9,7 +9,7 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -27,7 +27,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   const app = isAppFile(url, e.request);
-  const net = fetch(e.request).then((res) => {
+  // App-Dateien am Server nachfragen statt den HTTP-Zwischenspeicher (GitHub: 10 Minuten) zu nehmen
+  const net = fetch(app ? new Request(url.href, { cache: 'no-cache', credentials: 'same-origin' }) : e.request).then((res) => {
     if (res.ok && app) {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy));
