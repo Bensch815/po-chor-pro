@@ -182,7 +182,7 @@ async function ipadDialog() {
       el('div', { class: 'lan-pair' }, qr, el('div', {},
         el('p', {}, 'Mit der ', el('b', {}, 'Kamera-App des iPads'), ' diesen Code scannen und den Link antippen – Safari öffnet die Einrichtungsseite mit derselben Anleitung.'),
         el('p', { class: 'meta' }, 'Oder in Safari eintippen: ', el('b', {}, url)),
-        el('p', { class: 'meta' }, 'Wozu? Das iPad bekommt das Stammzertifikat dieses PCs, damit die App verschlüsselt mit dem Feeder sprechen kann. Es gilt nur für Adressen im eigenen WLAN; der geheime Schlüssel bleibt auf dem PC. Prüfcode: ', el('b', {}, st.pruefcode)))),
+        el('p', { class: 'meta' }, 'Wozu? Das iPad bekommt das Stammzertifikat dieses PCs, damit die App verschlüsselt mit dem Feeder sprechen kann. Der geheime Schlüssel bleibt auf dem PC. Prüfcode: ', el('b', {}, st.pruefcode)))),
       el('div', { class: 'lan-steps' },
         step(1, 'Profil laden', 'Auf der Seite „Profil laden“ tippen → „Erlauben“ → „Schließen“.', pic(row(10, 'Konfigurationsprofil laden?', false) + '<rect x="40" y="48" width="70" height="24" rx="6" fill="#fff" stroke="#ddd"/><text x="52" y="64" font-size="11">Ignorieren</text><rect x="130" y="48" width="70" height="24" rx="6" fill="#0a84ff"/><text x="146" y="64" font-size="11" fill="#fff">Erlauben</text>')),
         step(2, 'Profil installieren', 'Einstellungen → oben „Profil geladen“ (oder Allgemein → VPN und Geräteverwaltung) → Po-Chor-Pro-Feeder → Installieren → Code → Installieren → Fertig.', pic(row(10, 'Profil geladen', true) + row(40, 'Allgemein', false) + row(66, 'VPN und Geräteverwaltung', false))),

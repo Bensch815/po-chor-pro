@@ -15,6 +15,7 @@ import { NAV_KINDS, drawNav, navIcon, navHalfWidth, navBox } from './navmarks.js
 import { Player } from './player.js';
 
 const STATUS_H = 30;      // Höhe der Statuszeile (CSS-Pixel)
+const PORTRAIT_RATIO = 0.78; // Breite/Höhe der Notenspalte bei „Hochkant-Spalte“ (etwa Tablet hochkant)
 const SEP_H = 34;         // Abstand zwischen zwei Abschnitten/Stücken
 const PAGE_GAP = 14;      // Abstand zwischen zwei Seiten
 const ORANGE = 'rgba(255,140,0,0.45)';
@@ -374,7 +375,12 @@ export class Viewer {
   async render() {
     if (!this.top) { this.drawEmpty(); return; }
     const dpr = this.dpr = window.devicePixelRatio || 1;
-    const cw = this.root.clientWidth, ch = this.root.clientHeight;
+    const rw = this.root.clientWidth, ch = this.root.clientHeight;
+    // Breites Fenster (PC, Tablet quer): auf Wunsch Noten in einer Spalte wie ein Tablet im Hochformat
+    const col = (this.settings.portraitCol ?? !!window.PoChorFeeder) && rw > ch * PORTRAIT_RATIO * 1.15;
+    const cw = col ? Math.round(ch * PORTRAIT_RATIO) : rw;
+    this.root.classList.toggle('col', col);
+    this.canvas.style.marginLeft = col ? Math.round((rw - cw) / 2) + 'px' : '';
     this.canvas.width = Math.round(cw * dpr);
     this.canvas.height = Math.round(ch * dpr);
     this.canvas.style.width = cw + 'px';
@@ -2227,7 +2233,7 @@ export class Viewer {
       const b = it.band;
       if (b.page !== page || b.bookId !== bookId || y < b.y0 || y > b.y1) continue;
       const dw = W * it.scale, dx = (W - dw) / 2, m = this.mapper(it, dx, dw);
-      return { x: m.x(x) / dpr, y: m.y(y) / dpr, scale: it.scale };
+      return { x: m.x(x) / dpr + (this.canvas.offsetLeft || 0), y: m.y(y) / dpr, scale: it.scale };
     }
     return null;
   }

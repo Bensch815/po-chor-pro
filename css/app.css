@@ -105,6 +105,8 @@ h2 { font-size: 1.2rem; margin: 0 0 .8rem; }
 #viewer { position: fixed; inset: 0; top: calc(env(safe-area-inset-top, 0px) * 1.5); background: #fff; z-index: 10; touch-action: none; }
 #viewer::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: calc(env(safe-area-inset-top, 0px) * 1.5); background: #fff; }
 #sheet { display: block; touch-action: none; }
+#viewer.col { background: #e9e6df; }
+#viewer.col #sheet { box-shadow: 0 0 12px rgba(0,0,0,0.12); }
 .vstatus {
   position: absolute; left: 0; right: 0; bottom: 0; height: 30px; line-height: 30px;
   font-size: 14px; color: #6b5f4d; background: rgba(250,247,241,.96); border-top: 1px solid #eee5d5;

@@ -1103,6 +1103,7 @@ async function settingsDialog() {
   };
   const tz = el('input', { type: 'checkbox', checked: s.tapZones, onchange: (e) => saveSettings({ tapZones: e.target.checked }) });
   const sw = el('input', { type: 'checkbox', checked: s.swipe, onchange: (e) => saveSettings({ swipe: e.target.checked }) });
+  const pc = el('input', { type: 'checkbox', checked: s.portraitCol ?? !!window.PoChorFeeder, onchange: (e) => saveSettings({ portraitCol: e.target.checked }) });
   const lf = el('input', { type: 'checkbox', checked: s.learn !== false, onchange: (e) => saveSettings({ learn: e.target.checked }) });
   const nextBox = el('div'), prevBox = el('div');
   const redraw = () => {
@@ -1119,6 +1120,7 @@ async function settingsDialog() {
     el('label', { class: 'check' }, tz, 'Tippen zum Blättern (linkes Drittel = zurück, Rest = weiter)'),
     el('label', { class: 'check' }, sw, 'Wischen zum Blättern'),
     el('p', { class: 'meta' }, 'Ein Ring, der Bildschirm-Tipps oder Wischer sendet, funktioniert über diese beiden Schalter.'),
+    el('label', { class: 'check' }, pc, 'Breiter Bildschirm (PC, Tablet quer): Noten hochkant in der Mitte zeigen, wie auf einem Tablet im Hochformat'),
     el('label', { class: 'check' }, lf, 'Lernfragen: nach dem Schieben auf eine unbekannte Seite kurz nach Seitenzahl und Lied-Nr. fragen'),
     el('hr'),
     el('strong', {}, 'Sicherung'),
