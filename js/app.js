@@ -31,6 +31,7 @@ async function applyPack(book, pack) {
   pack = pack || (await db.get('settings', 'registerPack'));
   const e = packEntryFor(pack, book);
   if (!e) return false;
+  if (e.ohneRegister || book.ohneRegister) return clearRegister(book);
   let changed = false;
   if (e.register && e.register.length) {
     const have = new Set(book.register.map((r) => String(r.num).toLowerCase()));
@@ -67,6 +68,18 @@ async function applyPack(book, pack) {
   }
   if (changed) await saveBook(book);
   return changed;
+}
+
+// Heft ganz ohne Register (z. B. fremdsprachiges Liederbuch): Nummern und Verzeichnis
+// einmal leeren und künftig nichts mehr annehmen; das PDF bleibt
+async function clearRegister(book) {
+  if (book.ohneRegister && !book.register.length && !(book.toc || []).length) return false;
+  book.ohneRegister = true;
+  book.register = [];
+  book.toc = [];
+  delete book.tocGeprueft;
+  await saveBook(book);
+  return true;
 }
 
 // Reste der früheren PC-Notenerkennung (Audiveris) aus dem Speicher entfernen

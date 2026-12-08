@@ -1175,7 +1175,7 @@ export class Viewer {
   // Nach dem Schieben auf eine Seite, über die die App noch nichts weiß, kurz fragen:
   // gedruckte Seitenzahl (einmal genügt fürs ganze Buch) und Liednummer, die hier beginnt.
   offerLearn(book, page) {
-    if (this.settings.learn === false || !book || this.edit) return;
+    if (this.settings.learn === false || !book || this.edit || book.ohneRegister) return;
     const needPage = book.pageOffset == null;
     const needNum = !book.register.some((e) => e.page === page) && !(book.learned || []).includes(page);
     if (!needPage && !needNum) return;

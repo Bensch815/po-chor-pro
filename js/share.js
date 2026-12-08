@@ -116,7 +116,7 @@ export async function exportShareDialog() {
   const files = [], buecher = [];
   for (const b of sel) {
     const e = { id: b.id, name: b.name, pages: b.pages, kind: b.kind || 'book', register: b.register || [], toc: b.toc || [],
-      ...(b.tocGeprueft ? { tocGeprueft: +b.tocGeprueft } : {}), ...(b.regEntfernt ? { regEntfernt: b.regEntfernt } : {}) };
+      ...(b.tocGeprueft ? { tocGeprueft: +b.tocGeprueft } : {}), ...(b.regEntfernt ? { regEntfernt: b.regEntfernt } : {}), ...(b.ohneRegister ? { ohneRegister: true } : {}) };
     if (b.pageOffset != null) e.pageOffset = b.pageOffset;
     const notes = (b.notes || []).filter((n) => (optNav.checked && isPrep(n)) || (optOwn.checked && !isPrep(n)));
     if (notes.length) e.notes = notes;
@@ -141,6 +141,11 @@ const noteKey = (n) => [n.type, n.kind || n.stamp || '', n.page, Math.round((n.x
 // Daten aus dem Paket in ein Buch übernehmen (nur ergänzen)
 function mergeInto(book, e) {
   let n = 0;
+  if (e.ohneRegister && !book.ohneRegister) { book.ohneRegister = true; n++; }
+  if (book.ohneRegister) {
+    if (book.register.length || (book.toc || []).length) { book.register = []; book.toc = []; delete book.tocGeprueft; n++; }
+    e = { ...e, register: [], toc: [], regEntfernt: [], tocGeprueft: 0 };
+  }
   if (Array.isArray(e.regEntfernt) && e.regEntfernt.length && removeRegisterEntries(book, e.regEntfernt)) n++;
   const gone = new Set((book.regEntfernt || []).map((x) => String(x.num).toLowerCase() + '|' + x.page));
   const have = new Set((book.register || []).map((r) => String(r.num).toLowerCase()));
