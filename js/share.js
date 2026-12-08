@@ -116,7 +116,7 @@ export async function exportShareDialog() {
   const files = [], buecher = [];
   for (const b of sel) {
     const e = { id: b.id, name: b.name, pages: b.pages, kind: b.kind || 'book', register: b.register || [], toc: b.toc || [],
-      ...(b.tocGeprueft ? { tocGeprueft: true } : {}), ...(b.regEntfernt ? { regEntfernt: b.regEntfernt } : {}) };
+      ...(b.tocGeprueft ? { tocGeprueft: +b.tocGeprueft } : {}), ...(b.regEntfernt ? { regEntfernt: b.regEntfernt } : {}) };
     if (b.pageOffset != null) e.pageOffset = b.pageOffset;
     const notes = (b.notes || []).filter((n) => (optNav.checked && isPrep(n)) || (optOwn.checked && !isPrep(n)));
     if (notes.length) e.notes = notes;
@@ -151,9 +151,9 @@ function mergeInto(book, e) {
     else if (r.title) { const m = book.register.find((x) => String(x.num).toLowerCase() === k); if (m && !m.title) { m.title = r.title; n++; } }
   }
   sortRegister(book);
-  if (e.tocGeprueft && !book.tocGeprueft && (e.toc || []).length) {
-    book.toc = e.toc; book.tocGeprueft = true; n++;   // geprüftes Inhaltsverzeichnis ersetzt das alte
-  } else if (!(book.tocGeprueft && !e.tocGeprueft)) {
+  if (+(e.tocGeprueft || 0) > +(book.tocGeprueft || 0) && (e.toc || []).length) {
+    book.toc = e.toc; book.tocGeprueft = +e.tocGeprueft; n++;   // neuer geprüfter Stand ersetzt das alte Verzeichnis
+  } else if (!book.tocGeprueft && !e.tocGeprueft) {
     const tk = (x) => x.page + '|' + String(x.t).toLowerCase();
     const toc = book.toc || [];
     const ht = new Set(toc.map(tk));

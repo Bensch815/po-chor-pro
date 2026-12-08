@@ -48,11 +48,12 @@ async function applyPack(book, pack) {
     if (removeRegisterEntries(book, e.registerEntfernen)) changed = true;
   }
   if (book.pageOffset == null && Number.isFinite(e.seitenOffset)) { book.pageOffset = e.seitenOffset; changed = true; }
-  if (e.inhaltGeprueft && !book.tocGeprueft && Array.isArray(e.inhalt) && e.inhalt.length) {
+  // inhaltGeprueft: Stand der Prüfung (true = 1); ein neuerer Stand ersetzt einen älteren
+  if (+e.inhaltGeprueft > +(book.tocGeprueft || 0) && Array.isArray(e.inhalt) && e.inhalt.length) {
     // geprüftes Inhaltsverzeichnis (Seite und Stückanfang am Seitentext abgeglichen) ersetzt das alte
     book.toc = e.inhalt.filter((x) => x.page >= 1 && x.page <= book.pages)
       .map((x) => ({ t: String(x.t), page: Number(x.page), ...(x.y != null ? { y: Number(x.y) } : {}) }));
-    book.tocGeprueft = true;
+    book.tocGeprueft = +e.inhaltGeprueft;
     changed = true;
   } else if (Array.isArray(e.inhalt) && e.inhalt.length) {
     const toc = book.toc || [];

@@ -100,15 +100,21 @@ export function pieceEnd(book, entry) {
 // im Inhaltsverzeichnis (beginnt dort eine neue Seite) – sonst Seitenende.
 export function rangeEndAfter(book, pos) {
   let end = null;
-  const cand = [...book.register.map((e) => ({ page: e.page, y: e.y || 0 })), ...(book.toc || []).map((e) => ({ page: e.page, y: 0 }))];
+  const cand = [...book.register.map((e) => ({ page: e.page, y: e.y || 0 })), ...(book.toc || []).map((e) => ({ page: e.page, y: e.y || 0 }))];
   for (const c of cand) if (posCmp(c, pos) > 0 && (!end || posCmp(c, end) < 0)) end = c;
   if (end && end.page > pos.page + 12) end = null;   // unplausibel weit weg
   return end || { page: Math.min(pos.page + 1, book.pages + 1), y: 0 };
 }
 
-// Titel aus dem Inhaltsverzeichnis für eine Position (letzter Eintrag davor auf derselben/früheren Seite)
+// Titel aus dem Inhaltsverzeichnis für eine Position: letzter Stückanfang davor (Seite und Höhe).
+// Einträge ohne Höhe zählen als Seitenanfang – ein genauer Anfang auf derselben Seite geht vor.
 export function tocAt(book, pos) {
+  const py = pos.y || 0;
   let hit = null;
-  for (const e of book.toc || []) if (e.page <= pos.page && (!hit || e.page >= hit.page)) hit = e;
+  for (const e of book.toc || []) {
+    const ey = e.y || 0;
+    if (e.page > pos.page || (e.page === pos.page && ey > py + 0.01)) continue;
+    if (!hit || e.page > hit.page || (e.page === hit.page && ey >= (hit.y || 0))) hit = e;
+  }
   return hit;
 }

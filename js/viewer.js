@@ -1057,7 +1057,7 @@ export class Viewer {
       const book = this.books.get(it.band.bookId);
       const pos = { page: it.band.page, y: it.band.staffBottom };
       const piece = pieceAt(book, pos), t = tocAt(book, pos);
-      this.onRelated(book, piece ? { num: piece.num, title: piece.title, page: piece.page, y: piece.y } : t ? { title: t.t, page: t.page, y: 0 } : null);
+      this.onRelated(book, piece ? { num: piece.num, title: piece.title, page: piece.page, y: piece.y } : t ? { title: t.t, page: t.page, y: t.y || 0 } : null);
     };
     $('#vb-scanpdf').onclick = () => { this.hideBar(); const r = this.currentRange(); if (r && this.onScannerPdf) this.onScannerPdf(r); };
     $('#vb-hide').onclick = () => this.hideBar();
@@ -2060,7 +2060,7 @@ export class Viewer {
       range = { bookId: book.id, from: { page: 1, y: 0 }, to: { page: book.pages + 1, y: 0 }, label: book.name };
     } else {
       const t = tocAt(book, pos);
-      const from = t ? { page: t.page, y: 0 } : { page: it.band.page, y: 0 };
+      const from = t ? { page: t.page, y: t.y || 0 } : { page: it.band.page, y: 0 };
       range = { bookId: book.id, from, to: rangeEndAfter(book, from),
         label: t ? `${t.t} (${book.name})` : `${book.name} S. ${printedPage(book, it.band.page)}` };
     }
