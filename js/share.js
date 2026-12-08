@@ -1,12 +1,12 @@
 // Hefte mit anderen teilen (z. B. mit dem Chorleiter): Teilen-Paket als ZIP-Datei.
 //
-//   pochor.json  {typ:'po-chor-paket', version:1, buecher:[{id, name, pages, kind, pageOffset, register, toc, notes?, marks?, brackets?, pdf?}]}
+//   pochor.json  {typ:'po-chor-paket', version:1, buecher:[{id, name, pages, kind, pageOffset, register, toc, tocGeprueft?, regEntfernt?, notes?, marks?, brackets?, pdf?}]}
 //   pdf/<id>.pdf  (wenn „PDFs mitschicken“ gewählt ist)
 //
 // Zuordnung über die Buch-ID: sie stammt aus dem Fingerabdruck der PDF-Datei. Dieselbe Datei hat also
 // auch beim anderen dieselbe ID – auch wenn sie dort anders heißt. Vorhandenes wird nur ergänzt.
 import { db } from './db.js';
-import { listBooks, getBook, saveBook, emptyBook, sortRegister, getSettings, saveSettings } from './store.js';
+import { listBooks, getBook, saveBook, emptyBook, sortRegister, getSettings, saveSettings, removeRegisterEntries } from './store.js';
 import { el, toast, dialog } from './ui.js';
 import { shareOrDownload } from './export.js';
 import { forgetDoc } from './pdf.js';
@@ -115,7 +115,8 @@ export async function exportShareDialog() {
   if (!sel.length) return;
   const files = [], buecher = [];
   for (const b of sel) {
-    const e = { id: b.id, name: b.name, pages: b.pages, kind: b.kind || 'book', register: b.register || [], toc: b.toc || [] };
+    const e = { id: b.id, name: b.name, pages: b.pages, kind: b.kind || 'book', register: b.register || [], toc: b.toc || [],
+      ...(b.tocGeprueft ? { tocGeprueft: true } : {}), ...(b.regEntfernt ? { regEntfernt: b.regEntfernt } : {}) };
     if (b.pageOffset != null) e.pageOffset = b.pageOffset;
     const notes = (b.notes || []).filter((n) => (optNav.checked && isPrep(n)) || (optOwn.checked && !isPrep(n)));
     if (notes.length) e.notes = notes;
@@ -140,18 +141,25 @@ const noteKey = (n) => [n.type, n.kind || n.stamp || '', n.page, Math.round((n.x
 // Daten aus dem Paket in ein Buch übernehmen (nur ergänzen)
 function mergeInto(book, e) {
   let n = 0;
+  if (Array.isArray(e.regEntfernt) && e.regEntfernt.length && removeRegisterEntries(book, e.regEntfernt)) n++;
+  const gone = new Set((book.regEntfernt || []).map((x) => String(x.num).toLowerCase() + '|' + x.page));
   const have = new Set((book.register || []).map((r) => String(r.num).toLowerCase()));
   for (const r of e.register || []) {
     const k = String(r.num).toLowerCase();
+    if (gone.has(k + '|' + r.page)) continue;   // als falsch entfernt
     if (!have.has(k)) { book.register.push(r); have.add(k); n++; }
     else if (r.title) { const m = book.register.find((x) => String(x.num).toLowerCase() === k); if (m && !m.title) { m.title = r.title; n++; } }
   }
   sortRegister(book);
-  const tk = (x) => x.page + '|' + String(x.t).toLowerCase();
-  const toc = book.toc || [];
-  const ht = new Set(toc.map(tk));
-  const addToc = (e.toc || []).filter((x) => !ht.has(tk(x)));
-  if (addToc.length) { book.toc = [...toc, ...addToc]; n += addToc.length; }
+  if (e.tocGeprueft && !book.tocGeprueft && (e.toc || []).length) {
+    book.toc = e.toc; book.tocGeprueft = true; n++;   // geprüftes Inhaltsverzeichnis ersetzt das alte
+  } else if (!(book.tocGeprueft && !e.tocGeprueft)) {
+    const tk = (x) => x.page + '|' + String(x.t).toLowerCase();
+    const toc = book.toc || [];
+    const ht = new Set(toc.map(tk));
+    const addToc = (e.toc || []).filter((x) => !ht.has(tk(x)));
+    if (addToc.length) { book.toc = [...toc, ...addToc]; n += addToc.length; }
+  }
   if (book.pageOffset == null && e.pageOffset != null) { book.pageOffset = e.pageOffset; n++; }
   const hn = new Set((book.notes || []).map(noteKey));
   for (const x of e.notes || []) if (!hn.has(noteKey(x))) { book.notes.push(x); n++; }

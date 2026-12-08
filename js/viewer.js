@@ -328,9 +328,9 @@ export class Viewer {
     const fb = items[0].band;
     const pos = { page: fb.page, y: (fb.staffTop + fb.staffBottom) / 2 };
     let end = seg.to;
-    // Liedanfänge aus dem Register (genaue Höhe); nur ohne Register das Inhaltsverzeichnis (nur Seite)
+    // Liedanfänge aus dem Register (genaue Höhe); nur ohne Register das Inhaltsverzeichnis (geprüft: auch Höhe)
     const starts = (book.register.length ? book.register.map((e) => ({ page: e.page, y: e.y || 0 }))
-      : (book.toc || []).map((e) => ({ page: e.page, y: 0 })))
+      : (book.toc || []).map((e) => ({ page: e.page, y: e.y || 0 })))
       .filter((e) => posCmp(e, pos) > 0).sort(posCmp);
     if (starts[0] && posCmp(starts[0], end) < 0) end = starts[0];
     // Ende auf dieser Seite – oder ganz oben auf der übernächsten (Stück füllt die Seite c ganz)

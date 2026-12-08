@@ -52,6 +52,18 @@ export const saveSetlist = (sl) => { sl.updated = Date.now(); return db.put('set
 export function sortRegister(book) {
   book.register.sort((a, b) => posCmp(a, b));
 }
+// Falsche Register-Einträge entfernen ([{num, page}]) und merken – damit sie auch über ein älteres
+// Teilen-Paket nicht wiederkommen. Liefert true, wenn sich etwas geändert hat.
+export function removeRegisterEntries(book, list) {
+  const k = (x) => String(x.num).toLowerCase() + '|' + x.page;
+  const rm = new Set(list.map(k));
+  const before = book.register.length;
+  book.register = book.register.filter((r) => !rm.has(k(r)));
+  const known = new Set((book.regEntfernt || []).map(k));
+  const add = list.filter((x) => !known.has(k(x))).map((x) => ({ num: String(x.num), page: x.page }));
+  if (add.length) book.regEntfernt = [...(book.regEntfernt || []), ...add];
+  return book.register.length !== before || add.length > 0;
+}
 export function findEntry(book, num) {
   const n = normNum(num);
   return book.register.find((e) => normNum(e.num) === n)
