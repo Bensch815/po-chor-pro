@@ -86,6 +86,7 @@ import { openPageManager } from './pages.js';
 import { forgetAudios, addRecording } from './audio.js';
 import { exportShareDialog, importShare, applyPending, checkPdfsDialog, crc32 } from './share.js';
 import { titleSearchDialog } from './search.js';
+import { checkApkUpdate, canUpdate } from './update.js';
 import { openScanner } from './scan.js';
 
 const $ = (s) => document.querySelector(s);
@@ -120,7 +121,7 @@ async function init() {
   $('#btn-new-setlist').onclick = () => newSetlist();
   await refresh();
   dropOldOmr();
-  if (window.PoChorNative) PoChorNative.ready();
+  if (window.PoChorNative) { PoChorNative.ready(); setTimeout(() => checkApkUpdate(true), 4000); }
 }
 
 // ---------- Android-App: Zurück-Taste und geteilte Dateien ----------
@@ -889,7 +890,8 @@ async function settingsDialog() {
   };
   redraw();
   const body = el('div', { class: 'settings-grid' },
-    el('p', { class: 'app-version' }, `Po-Chor-Pro ${self.APP_VERSION || '?'} · Stand ${self.APP_DATE || '?'}`),
+    el('p', { class: 'app-version' }, `Po-Chor-Pro ${self.APP_VERSION || '?'} · Stand ${self.APP_DATE || '?'}`,
+      canUpdate() ? el('button', { class: 'btn small', style: 'margin-left:10px', onclick: () => checkApkUpdate(false) }, 'Nach Update suchen') : null),
     el('p', { class: 'meta' }, 'Pedal (Lekato) und Ring (Nthree) melden sich wie eine Tastatur. Mit „Taste anlernen“ ordnest du ihre Tasten zu.'),
     nextBox, prevBox, learnBox,
     el('label', { class: 'check' }, tz, 'Tippen zum Blättern (linkes Drittel = zurück, Rest = weiter)'),
