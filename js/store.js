@@ -40,6 +40,14 @@ export async function listBooks() {
   return (await db.all('books')).map((r) => r.value).sort((a, b) => a.name.localeCompare(b.name, 'de'));
 }
 export const getBook = (id) => db.get('books', id);
+
+// Prüfwert der Buchdaten (ohne Leseposition und Coverbild): zeigt, ob seit einer Sicherung bzw.
+// Übertragung etwas geändert wurde (Feeder-Archiv und Tablet-Verbindung)
+export async function bookHash(b) {
+  const { lastPos, cover, missing, ...rest } = b;
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(rest)));
+  return [...new Uint8Array(buf)].slice(0, 12).map((x) => x.toString(16).padStart(2, '0')).join('');
+}
 export const saveBook = (book) => db.put('books', book.id, book);
 
 export async function listSetlists() {

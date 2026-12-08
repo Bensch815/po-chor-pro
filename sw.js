@@ -4,8 +4,8 @@ const VERSION = self.APP_VERSION;
 const CACHE = 'noten-' + VERSION;
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
-  'js/app.js', 'js/db.js', 'js/pdf.js', 'js/lines.js', 'js/stream.js', 'js/store.js', 'js/ui.js', 'js/viewer.js', 'js/stamps.js', 'js/export.js', 'js/pages.js', 'js/search.js', 'js/metro.js', 'js/flow.js', 'js/navmarks.js', 'js/cover.js', 'js/scan.js', 'js/omr.js', 'js/player.js', 'js/musicxml.js', 'js/spielfolge.js', 'js/version.js', 'js/eg.js', 'js/audio.js', 'js/pitchshift.js', 'js/pitch-worklet.js', 'js/share.js', 'js/update.js',
-  'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
+  'js/app.js', 'js/db.js', 'js/pdf.js', 'js/lines.js', 'js/stream.js', 'js/store.js', 'js/ui.js', 'js/viewer.js', 'js/stamps.js', 'js/export.js', 'js/pages.js', 'js/search.js', 'js/metro.js', 'js/flow.js', 'js/navmarks.js', 'js/cover.js', 'js/scan.js', 'js/omr.js', 'js/player.js', 'js/musicxml.js', 'js/spielfolge.js', 'js/version.js', 'js/eg.js', 'js/audio.js', 'js/pitchshift.js', 'js/pitch-worklet.js', 'js/share.js', 'js/update.js', 'js/tablet-link.js',
+  'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'vendor/qr/jsQR.js',
   'hilfe/index.html', 'hilfe/hilfe.css',
 ];
 

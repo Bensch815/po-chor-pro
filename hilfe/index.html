@@ -85,7 +85,8 @@
   <li><a href="#k9">Metronom, Stimmton, Aufnahmen</a></li>
   <li><a href="#k10">Register: wie die App Liednummern kennt</a></li>
   <li><a href="#k11">Einstellungen, Sicherung, Teilen</a></li>
-  <li><a href="#k12">Tipps und Hilfe</a></li>
+  <li><a href="#k12">Feeder und Tablet-Verbindung</a></li>
+  <li><a href="#k13">Tipps und Hilfe</a></li>
 </ol>
 
 <h2 id="k1" class="seite">1 · Das Regal</h2>
@@ -336,6 +337,7 @@ Das Register des Hefts folgt der Reihenfolge der Setlist (1, 2, 3 … mit den St
   <tr><td>Sicherung speichern / einlesen</td><td>Liednummern, Sprungzeichen, Eintragungen und Setlisten in einer Datei, ohne die PDFs.</td></tr>
   <tr><td>Register-Paket einlesen</td><td>Register für viele Hefte auf einmal (vom PC erstellt).</td></tr>
   <tr><td>Hefte teilen … / Teilen-Paket einlesen</td><td>Hefte samt Registern an andere weitergeben bzw. empfangen (siehe unten).</td></tr>
+  <tr><td>Feeder (PC)</td><td>Mit dem Po-Chor-Pro-Feeder am PC verbinden bzw. trennen, „Jetzt abgleichen“ (siehe Kapitel 12).</td></tr>
   <tr><td>PDFs prüfen</td><td>Prüft, ob alle gespeicherten PDFs unbeschädigt sind.</td></tr>
   <tr><td>Nach Update suchen</td><td>nur in der Android-App: neue Version holen.</td></tr>
 </table>
@@ -355,7 +357,52 @@ Das Register des Hefts folgt der Reihenfolge der Setlist (1, 2, 3 … mit den St
   </div>
 </div>
 
-<h2 id="k12" class="seite">12 · Tipps und Hilfe</h2>
+<h2 id="k12" class="seite">12 · Feeder und Tablet-Verbindung</h2>
+<p>Der <b>Po-Chor-Pro-Feeder</b> ist der Arbeitsplatz am Windows-PC: dieselbe App in einem eigenen Fenster, dazu das
+<b>Archiv</b> (alle Hefte als Dateien mit Registern und Eintragungen) und die Register-Erstellung für neue Hefte.
+Über die <b>Tablet-Verbindung</b> holen iPad und Android-Tablet im eigenen WLAN Hefte vom PC und schicken Eintragungen zurück –
+ohne Kabel, ohne Cloud.</p>
+
+<h3>Einmal einrichten</h3>
+<ol class="schritte">
+  <li><b class="t">Verbindung einschalten</b>Im Feeder <span class="k">📱 Tablets</span> → <span class="k p">Einschalten</span>. Beim allerersten Mal fragt
+  Windows nach Administratorrechten: Der Feeder legt eine Firewall-Freigabe an (nur für den Feeder, nur im privaten Heimnetz).
+  Die Verbindung ist nur an, solange sie im Feeder eingeschaltet ist; beim Beenden geht sie aus.</li>
+  <li><b class="t">Nur iPad: Zertifikat</b><span class="k">📲 iPad einrichten</span> → den QR-Code mit der Kamera des iPads scannen → Safari zeigt
+  eine Anleitung: Profil laden, in den Einstellungen installieren, unter <i>Allgemein › Info › Zertifikatsvertrauenseinstellungen</i>
+  einschalten, dann <span class="k">Verbindung prüfen</span> („✓ Verbindung klappt“). Android-Tablets brauchen das nicht.</li>
+  <li><b class="t">Koppeln</b>Im Feeder <span class="k">➕ Tablet koppeln</span>. Auf dem Tablet in der App <span class="k">Einstellungen</span> →
+  <span class="k">Mit Feeder verbinden …</span> → Name prüfen → <span class="k p">📷 QR-Code fotografieren</span>. Ohne Kamera: Adresse und
+  6-stelligen Code eintippen und den Prüfcode vergleichen. Der Code gilt 10 Minuten und nur für ein Tablet.</li>
+</ol>
+<div class="kasten"><p>Sicherheit: Jedes Tablet bekommt beim Koppeln einen eigenen Schlüssel; der Feeder nimmt nur Geräte aus dem eigenen
+Netz an. Die Verbindung ist verschlüsselt. Das Zertifikat des PCs gilt nur für Heimnetz-Adressen; sein geheimer Schlüssel verlässt den PC nie.</p></div>
+
+<h3>Das Regal je Tablet</h3>
+<p>Im Feeder unter <span class="k">📱 Tablets</span> steht jedes gekoppelte Tablet mit grünem Punkt, wenn es gerade erreichbar ist.
+Das <b>Regal</b> zeigt alle Hefte: was auf dem Tablet ist, was nur im Archiv liegt, und was seit dem letzten Abgleich <b>geändert</b> wurde.
+Die Aufträge erledigt das Tablet, sobald die App offen ist (unten links erscheint ein Fortschrittsbalken).</p>
+<table>
+  <tr><td>Hinschieben</td><td>PDF und Buchdaten (Register, Sprungzeichen, Eintragungen) aus dem Archiv aufs Tablet.</td></tr>
+  <tr><td>Zurückholen</td><td>Eintragungen vom Tablet ins Archiv (bei „nur Tablet“: <b>Ins Archiv</b>, mit PDF). Das Archiv übernimmt den Stand vom Tablet.</td></tr>
+  <tr><td>Auslagern</td><td>Erst zurückholen, dann – wenn das Archiv die Sicherung bestätigt hat – vom Tablet entfernen. Zurück mit „Hinschieben“.</td></tr>
+  <tr><td>Register-Paket übertragen</td><td>Das Register-Paket des Archivs aufs Tablet; vorhandene Hefte werden ergänzt.</td></tr>
+  <tr><td>Setlisten &amp; Notenhefte …</td><td>Setlisten und Notenhefte vom PC aufs Tablet; fehlende Hefte einer Setliste gehen mit.</td></tr>
+</table>
+<div class="kasten achtung"><p>Wurde ein Heft auf dem Tablet geändert, fragt der Feeder vor dem Hinschieben nach: <b>Erst zurückholen</b>
+sichert den Stand vom Tablet, <b>Trotzdem ersetzen</b> überschreibt ihn mit dem Archiv.</p></div>
+
+<h3>Ohne WLAN: über die Cloud</h3>
+<p><span class="k">☁ An Cloud-Ordner senden …</span> legt die gewählten Hefte als Teilen-Paket in einen Ordner, den das Tablet sieht
+(z. B. iCloud Drive oder OneDrive). Auf dem Tablet die ZIP-Datei in der Dateien-App antippen → Teilen → Po-Chor-Pro, oder in der App
+<span class="k">Teilen-Paket einlesen</span>. Vorhandenes wird nur ergänzt.</p>
+
+<h3>Trennen und entfernen</h3>
+<p>Auf dem Tablet: <span class="k">Einstellungen</span> → <span class="k">Vom Feeder trennen</span>. Im Feeder beim Tablet <span class="k">Entfernen</span>.
+iPad-Zertifikat löschen: <i>Einstellungen › Allgemein › VPN und Geräteverwaltung › Po-Chor-Pro-Feeder › Profil entfernen</i>.
+Hefte und Eintragungen auf dem Tablet bleiben jeweils erhalten.</p>
+
+<h2 id="k13" class="seite">13 · Tipps und Hilfe</h2>
 <div class="zwei">
   <div class="karte"><h3>🎺 Vor dem Gottesdienst</h3><p>Setlist anlegen, einmal mit <b>Spielen</b> durchblättern, Akku laden. Spielfolge an, Modus 2-Stufen. Das Tablet braucht kein Internet.</p></div>
   <div class="karte"><h3>💾 Regelmäßig sichern</h3><p><span class="k">Sicherung speichern</span> nach größeren Vorbereitungen. Die Datei ist klein und enthält deine ganze Arbeit außer den PDFs.</p></div>
@@ -372,9 +419,10 @@ Das Register des Hefts folgt der Reihenfolge der Setlist (1, 2, 3 … mit den St
   <tr><td>Bei „Andere Sätze“ fehlt ein Heft</td><td>Das Heft braucht ein Register oder ein Inhaltsverzeichnis mit dem Liedtitel. Mit einem aktuellen Teilen-Paket sind die meisten Hefte verknüpft.</td></tr>
   <tr><td>Stift, Marker, Zeichen … sind blass</td><td>Du bist in einem Original-Notenbuch; dort wird nicht gemalt. Aus der Setlist ein <span class="k">Notenheft</span> anlegen – oder für eine Korrektur das Buch freigeben (Buch „…“ → 🔓).</td></tr>
   <tr><td>Ich habe etwas falsch markiert</td><td>Im Vorbereiten-Modus <span class="k">↶</span> (rückgängig) oder <span class="k">Löschen</span> wählen und die Marke antippen.</td></tr>
+  <tr><td>Das Tablet findet den Feeder nicht</td><td>Ist im Feeder die Tablet-Verbindung an? Sind PC und Tablet im selben WLAN? Ist das WLAN in Windows als „Privat“ eingestuft (der Feeder warnt sonst)? Beim iPad: Zertifikat installiert und vertraut (Verbindung prüfen)? Hat der PC eine neue Adresse bekommen, findet die App ihn meist über den Rechnernamen; sonst neu koppeln.</td></tr>
   <tr><td>Hefte sind „PDF fehlt“</td><td>Das Register ist schon da, das PDF noch nicht. Mit <span class="k p">PDF importieren</span> nachholen; die App ordnet es von selbst zu.</td></tr>
 </table>
 
-<div class="fuss">Po-Chor-Pro · Handbuch · Stand Dezember 2026 (App-Version v61) · Installation: siehe die Anleitungen „Po-Chor-Pro für Android“ bzw. „Po-Chor-Pro für iPad“</div>
+<div class="fuss">Po-Chor-Pro · Handbuch · Stand Dezember 2026 (App-Version v63) · Installation: siehe die Anleitungen „Po-Chor-Pro für Android“ bzw. „Po-Chor-Pro für iPad“</div>
 <a class="nachoben" href="#oben" aria-label="nach oben">↑</a>
 </body></html>

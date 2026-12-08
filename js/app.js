@@ -114,6 +114,7 @@ import { exportShareDialog, importShare, applyPending, checkPdfsDialog, crc32 } 
 import { titleSearchDialog } from './search.js';
 import { checkApkUpdate, canUpdate } from './update.js';
 import { openScanner } from './scan.js';
+import { initTabletLink, linkSettings } from './tablet-link.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -153,6 +154,7 @@ async function init() {
   dropOldOmr();
   if (window.PoChorNative) { PoChorNative.ready(); setTimeout(() => checkApkUpdate(true), 4000); }
   // Po-Chor-Pro-Feeder (Windows): Archiv und Register erstellen – nur dort geladen
+  if (!window.PoChorFeeder) initTabletLink({ applyPack, refresh }).catch((e) => console.warn('Feeder-Verbindung', e));
   if (window.PoChorFeeder) import('./feeder.js').then((m) => m.initFeeder({ importPdf, applyPack, refresh })).catch((e) => toast('Feeder: ' + e.message, 5000));
 }
 
@@ -189,7 +191,7 @@ window.poChorReceive = async (files) => {
       const name = f.name || 'Datei';
       const low = name.toLowerCase(), mime = (f.mime || blob.type || '').toLowerCase();
       if (mime.includes('pdf') || low.endsWith('.pdf')) pdfs.push({ blob, name });
-      else if (mime.includes('zip') || low.endsWith('.zip')) { if (await importShare(new File([blob], name))) await refresh(); }
+      else if (mime.includes('zip') || low.endsWith('.zip')) { if (await importShare(new File([blob], name), { applyPack })) await refresh(); }
       else if (mime.startsWith('audio/') || /\.(mp3|m4a|wav|ogg)$/.test(low)) {
         const rec = await addRecording(blob, name);
         toast(`Aufnahme „${rec.name}“ gespeichert – im Stück unter „♫ Aufnahme“ → „Aufnahmen …“ → „Andere Aufnahmen“ verknüpfen`, 6000);
@@ -1130,8 +1132,10 @@ async function settingsDialog() {
     el('p', { class: 'meta' }, 'Hefte samt Register (und auf Wunsch Sprungzeichen) als eine Datei weitergeben, z. B. an den Chorleiter. Beim Empfänger werden Hefte am Inhalt der PDF erkannt, auch wenn sie anders heißen.'),
     el('div', { class: 'row' },
       el('button', { class: 'btn', onclick: () => exportShareDialog() }, 'Hefte teilen …'),
-      el('button', { class: 'btn', onclick: async () => { const f = await pickFile(el('input', { type: 'file', accept: '.zip,application/zip' })); if (f && await importShare(f)) await refresh(); } }, 'Teilen-Paket einlesen')),
+      el('button', { class: 'btn', onclick: async () => { const f = await pickFile(el('input', { type: 'file', accept: '.zip,application/zip' })); if (f && await importShare(f, { applyPack })) await refresh(); } }, 'Teilen-Paket einlesen')),
     el('hr'),
+    window.PoChorFeeder ? null : linkSettings(),
+    window.PoChorFeeder ? null : el('hr'),
     el('div', { class: 'row' },
       el('button', { class: 'btn', onclick: () => resetBands() }, 'Zeilenerkennung neu berechnen'),
       el('button', { class: 'btn', onclick: () => checkPdfsDialog() }, 'PDFs prüfen')));

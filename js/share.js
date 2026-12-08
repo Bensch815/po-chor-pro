@@ -187,7 +187,7 @@ export async function applyPending(book) {
   return true;
 }
 
-export async function importShare(file) {
+export async function importShare(file, hooks = {}) {
   let entries;
   try { entries = await readZip(file); } catch (e) { toast('Kein Teilen-Paket: ' + e.message, 3500); return false; }
   const j = entries.get('pochor.json');
@@ -231,6 +231,17 @@ export async function importShare(file) {
     }
   }
   await db.put('settings', 'sharePending', pending);
+  // Paket vom Feeder („An Cloud-Ordner senden“): Register-Paket mitgeliefert – merken und anwenden
+  const rp = entries.get('register-paket.json');
+  if (rp && hooks.applyPack) {
+    try {
+      const reg = JSON.parse(await rp.text());
+      if (reg && reg.buecher) {
+        await db.put('settings', 'registerPack', reg);
+        for (const e of pack.buecher) { const b = await getBook(e.id); if (b && !b.missing) await hooks.applyPack(b, reg); }
+      }
+    } catch (e) { console.warn('Register-Paket im Teilen-Paket', e); }
+  }
   const s = await getSettings();
   if (!s.mainBook && neu) {
     const first = pack.buecher.find((e) => e.kind !== 'heft' && /choral/i.test(e.name)) || pack.buecher.find((e) => e.kind !== 'heft');

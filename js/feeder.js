@@ -2,7 +2,7 @@
 // Wird nur geladen, wenn die App im Feeder-Fenster läuft: Der Feeder-Server setzt window.PoChorFeeder
 // in die Seite. Auf Tablet und Web ändert sich nichts.
 import { db } from './db.js';
-import { listBooks, getBook, saveBook, emptyBook, listSetlists, getSettings, saveSettings } from './store.js';
+import { listBooks, getBook, saveBook, emptyBook, listSetlists, getSettings, saveSettings, bookHash } from './store.js';
 import { el, toast, dialog, ask } from './ui.js';
 import { forgetDoc } from './pdf.js';
 import { forgetBands } from './lines.js';
@@ -36,19 +36,14 @@ async function api(path, { method = 'GET', json, body, raw } = {}) {
 }
 const q = encodeURIComponent;
 
-// Prüfwert der Buchdaten (ohne Leseposition und Coverbild): zeigt, ob seit der Sicherung etwas geändert wurde
-async function bookHash(b) {
-  const { lastPos, cover, missing, ...rest } = b;
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(rest)));
-  return [...new Uint8Array(buf)].slice(0, 12).map((x) => x.toString(16).padStart(2, '0')).join('');
-}
 
 export async function initFeeder(hooks) {
   app = hooks;
   document.title = 'Po-Chor-Pro-Feeder';
   document.body.classList.add('is-feeder');
   const settingsBtn = document.getElementById('btn-settings');
-  settingsBtn.before(el('button', { class: 'btn', id: 'btn-feeder', onclick: () => openPanel() }, '🗄 Archiv'));
+  settingsBtn.before(el('button', { class: 'btn', id: 'btn-feeder', onclick: () => openPanel() }, '🗄 Archiv'),
+    el('button', { class: 'btn', id: 'btn-tablets', onclick: () => openTabletsPanel() }, '📱 Tablets'));
   // Lebenszeichen: daran merkt der Feeder, dass das Fenster noch offen ist
   setInterval(() => api('lebt').catch(() => {}), 5000);
   api('lebt').catch(() => {});
@@ -60,6 +55,17 @@ export async function initFeeder(hooks) {
   }
   await syncPaket();
   if (st.register && st.register.laeuft) openPanel();
+}
+
+// Bereich „Tablets“ (eigene Datei, wird erst bei Bedarf geladen)
+async function openTabletsPanel() {
+  try {
+    const m = await import('./feeder-tablets.js');
+    await m.openTablets({
+      api,
+      async backupToArchive(book) { if (!data) data = await api('archiv'); await backupBook(book); },
+    });
+  } catch (e) { toast('Tablets: ' + e.message, 5000); }
 }
 
 // Register-Paket aus dem Archiv als Paket der App merken: neu geholte Hefte bekommen ihr Register

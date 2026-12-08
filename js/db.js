@@ -60,6 +60,8 @@ export const db = {
   isRaw: async (store, key) => { const v = await tx(store, 'readonly', (s) => s.get(key)); return !!(v && v.__ab); },
   put: async (store, key, value) => { const v = await pack(store, value); return tx(store, 'readwrite', (s) => s.put(v, key)); },
   del: (store, key) => tx(store, 'readwrite', (s) => s.delete(key)),
+  // vorhanden? (ohne den Inhalt zu laden – PDFs können groß sein)
+  has: async (store, key) => (await tx(store, 'readonly', (s) => s.count(key))) > 0,
   async all(store) {
     const dbi = await open();
     return new Promise((resolve, reject) => {
