@@ -1057,7 +1057,9 @@ export class Viewer {
       const book = this.books.get(it.band.bookId);
       const pos = { page: it.band.page, y: it.band.staffBottom };
       const piece = pieceAt(book, pos), t = tocAt(book, pos);
-      this.onRelated(book, piece ? { num: piece.num, title: piece.title, page: piece.page, y: piece.y } : t ? { title: t.t, page: t.page, y: t.y || 0 } : null);
+      // EG-Angabe: vom Register-Eintrag, sonst vom Verzeichnis-Eintrag derselben Stelle
+      const eg = (piece && piece.eg) || (t && (!piece || (t.page === piece.page && Math.abs((t.y || 0) - (piece.y || 0)) < 0.05)) && t.eg) || null;
+      this.onRelated(book, piece ? { num: piece.num, title: piece.title, page: piece.page, y: piece.y, eg } : t ? { title: t.t, page: t.page, y: t.y || 0, eg } : null);
     };
     $('#vb-scanpdf').onclick = () => { this.hideBar(); const r = this.currentRange(); if (r && this.onScannerPdf) this.onScannerPdf(r); };
     $('#vb-hide').onclick = () => this.hideBar();

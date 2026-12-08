@@ -5,7 +5,7 @@ import { forgetBands } from './lines.js';
 import { Viewer } from './viewer.js';
 import {
   getSettings, saveSettings, listBooks, getBook, saveBook, emptyBook, newId,
-  listSetlists, getSetlist, saveSetlist, findEntry, pieceEnd, sortRegister, rangeEndAfter, printedPage, removeRegisterEntries,
+  listSetlists, getSetlist, saveSetlist, findEntry, pieceEnd, sortRegister, rangeEndAfter, printedPage, removeRegisterEntries, tocAt,
 } from './store.js';
 
 // ---------- Register-Paket (vom PC erzeugt, ordnet Register den Büchern über den Namen zu) ----------
@@ -37,9 +37,11 @@ async function applyPack(book, pack) {
     const add = parseRegister(JSON.stringify(e.register), book.pages).filter((r) => !have.has(String(r.num).toLowerCase()));
     // Titel nachtragen, wo ein gelernter Eintrag noch keinen hat
     for (const r of book.register) {
-      if (r.title) continue;
       const m = e.register.find((x) => String(x.num).toLowerCase() === String(r.num).toLowerCase());
-      if (m && m.title) { r.title = m.title; changed = true; }
+      if (!m) continue;
+      if (!r.title && m.title) { r.title = m.title; changed = true; }
+      // EG-Angabe unter dem Liedkopf (Hefte mit eigener Zählung)
+      if (m.eg && r.eg !== String(m.eg) && r.page === Number(m.page)) { r.eg = String(m.eg); changed = true; }
     }
     if (add.length) { book.register.push(...add); sortRegister(book); changed = true; }
   }
@@ -52,7 +54,7 @@ async function applyPack(book, pack) {
   if (+e.inhaltGeprueft > +(book.tocGeprueft || 0) && Array.isArray(e.inhalt) && e.inhalt.length) {
     // geprüftes Inhaltsverzeichnis (Seite und Stückanfang am Seitentext abgeglichen) ersetzt das alte
     book.toc = e.inhalt.filter((x) => x.page >= 1 && x.page <= book.pages)
-      .map((x) => ({ t: String(x.t), page: Number(x.page), ...(x.y != null ? { y: Number(x.y) } : {}) }));
+      .map((x) => ({ t: String(x.t), page: Number(x.page), ...(x.y != null ? { y: Number(x.y) } : {}), ...(x.eg ? { eg: String(x.eg) } : {}) }));
     book.tocGeprueft = +e.inhaltGeprueft;
     changed = true;
   } else if (Array.isArray(e.inhalt) && e.inhalt.length) {
@@ -433,7 +435,7 @@ export function parseRegister(text, pages) {
   try {
     const j = JSON.parse(text);
     const arr = Array.isArray(j) ? j : j.register;
-    out = arr.map((e) => ({ num: String(e.num), page: Number(e.page), y: Number(e.y) || 0, ...(e.title ? { title: String(e.title) } : {}) }));
+    out = arr.map((e) => ({ num: String(e.num), page: Number(e.page), y: Number(e.y) || 0, ...(e.title ? { title: String(e.title) } : {}), ...(e.eg ? { eg: String(e.eg) } : {}) }));
   } catch (_) {
     for (const line of text.split(/\r?\n/)) {
       const parts = line.split(/[;\t]/).map((s) => s.trim());
@@ -450,7 +452,7 @@ async function relatedSettings(book, piece) {
   if (!piece) { toast('Hier ist kein Lied eingetragen.'); return; }
   const idx = await egIndex();
   if (!idx) { toast('Kein Choralbuch mit Register gefunden.'); return; }
-  const n = idx.egBooks.has(book.id) ? baseNum(piece.num) : egOfTitle(idx, piece.title);
+  const n = idx.egBooks.has(book.id) ? baseNum(piece.num) : (piece.eg ? baseNum(piece.eg) : egOfTitle(idx, piece.title));
   if (!n) { toast(`„${piece.title || 'Nr. ' + piece.num}“ ist keinem EG-Lied zugeordnet.`, 3000); return; }
   const hits = egHits(idx, n).filter((h) => !(h.book.id === book.id && h.page === piece.page && Math.abs(h.y - (piece.y || 0)) < 0.02));
   if (!hits.length) { toast(`Zu EG ${n} gibt es keine weiteren Sätze.`, 3000); return; }
@@ -711,7 +713,7 @@ async function liedDialog(item) {
     n = baseNum(n);
   }
   const hits = egHits(idx, n);
-  if (!hits.length) { toast(`EG ${n} steht in keinem Heft.`, 3000); return null; }
+  if (!hits.length && !(item && item.steps && item.steps.length)) { toast(`EG ${n} steht in keinem Heft.`, 3000); return null; }
   const title = (idx.titles.get(n) || [])[0] || hits.find((h) => h.title)?.title || '';
   const satName = (h) => `${h.book.name}${h.num && h.how === 'nr' ? ' ' + h.num : ''}`;
   const opts = hits.map((h) => ({ bookId: h.book.id, num: h.how === 'nr' ? h.num : null, from: { page: h.page, y: h.y },
@@ -765,6 +767,34 @@ async function liedDialog(item) {
   return out;
 }
 
+// Einfaches Setlist-Stück (über „Stück hinzufügen“ oder „+ Setlist“) in ein „Lied mit Ablauf“ umwandeln.
+// Das Stück wird zum Satz der ersten Strophe; die EG-Nummer kommt aus Register, Verzeichnis oder Titel.
+async function itemToLied(it) {
+  const idx = await egIndex();
+  if (!idx) { toast('Noch kein Choralbuch mit Titeln im Register – EG-Nummern lassen sich nicht zuordnen.', 4000); return null; }
+  const book = await getBook(it.bookId);
+  if (!book || book.missing) { toast('Das Buch zu diesem Stück fehlt.'); return null; }
+  const e = it.num ? findEntry(book, it.num) : null;
+  const from = e ? { page: e.page, y: e.y || 0 } : it.from;
+  const t = from ? tocAt(book, from) : null;
+  const tHere = t && t.page === from.page && Math.abs((t.y || 0) - (from.y || 0)) < 0.05 ? t : null;
+  let n = null;
+  if (e && idx.egBooks.has(book.id)) n = baseNum(e.num);
+  else if (e && e.eg) n = baseNum(e.eg);
+  else if (tHere && tHere.eg) n = baseNum(tHere.eg);
+  else n = egOfTitle(idx, (e && e.title) || (tHere && tHere.t) || String(it.label || '').replace(/^.*?Nr\.\s*\S+\s*/, '').replace(/\s*\([^)]*\)\s*$/, ''));
+  if (!n) {
+    n = await promptText('EG-Nummer zu diesem Stück?', '', 'EG-Nummer, z. B. 13');
+    if (!n) return null;
+    n = baseNum(n);
+  }
+  const sat = `${book.name}${e && idx.egBooks.has(book.id) ? ' ' + e.num : ''}`;
+  const step = { what: 'Strophe 1', bookId: book.id, num: e && idx.egBooks.has(book.id) ? e.num : null, from,
+    to: e ? null : (it.to || rangeEndAfter(book, from)), sat };
+  const cand = { lied: n, steps: [step], ...(it.note ? { note: it.note } : {}) };
+  return await liedDialog(cand);
+}
+
 function liedSummary(it) {
   return it.steps.map((st) => `${st.what.replace('Strophe ', 'Str. ')}: ${st.organ ? 'Orgel' : st.sat}`).join(' · ');
 }
@@ -785,6 +815,8 @@ async function editSetlist(id) {
         el('span', { class: 'grow' }, it.label || bookName(it.bookId),
           (it.steps || it.note) ? el('span', { class: 'sl-note' }, [it.steps ? liedSummary(it) : '', it.note || ''].filter(Boolean).join(' · ')) : null),
         el('button', { class: 'btn small', title: it.steps ? 'Ablauf bearbeiten' : 'Notiz', onclick: async () => { if (it.steps ? await liedDialog(it) : await itemNoteDialog(it)) save(); } }, '✎'),
+        it.steps ? null : el('button', { class: 'btn small', title: 'In „Lied mit Ablauf“ umwandeln (Vorspiel, Strophen …)', onclick: async () => {
+          const li = await itemToLied(it); if (li) { sl.items[i] = li; save(); } } }, '♪+'),
         el('button', { class: 'btn small', disabled: i === 0, onclick: () => { [sl.items[i - 1], sl.items[i]] = [sl.items[i], sl.items[i - 1]]; save(); } }, '▲'),
         el('button', { class: 'btn small', disabled: i === sl.items.length - 1, onclick: () => { [sl.items[i + 1], sl.items[i]] = [sl.items[i], sl.items[i + 1]]; save(); } }, '▼'),
         el('button', { class: 'btn small', onclick: () => { sl.items.splice(i, 1); save(); } }, '✕')));

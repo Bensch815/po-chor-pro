@@ -31,7 +31,9 @@ export function sameTitle(a, b) {
 
 // Index: Bezugsbuch, EG-nummerierte Bücher, EG-Nummer → Titel
 export async function egIndex() {
-  const books = (await listBooks()).filter((b) => !b.missing && b.register && b.register.length);
+  // auch Hefte, die nur ein Inhaltsverzeichnis haben (Bläserklänge, Töne der Hoffnung …)
+  const books = (await listBooks()).filter((b) => !b.missing && ((b.register && b.register.length) || (b.toc && b.toc.length)));
+  for (const b of books) if (!b.register) b.register = [];
   if (!books.length) return null;
   const s = await getSettings();
   // Bezugsbuch: ein EG-Buch (Choralbuch, Vorspiele, Hauptbuch) mit möglichst vielen Titeln
@@ -49,7 +51,7 @@ export async function egIndex() {
   const egBooks = new Set([ref.id]);
   for (const b of books) {
     if (b === ref) continue;
-    if (/choral|zum eg/i.test(b.name)) { egBooks.add(b.id); continue; }
+    if (/choral|zum eg/i.test(b.name) && b.register.length) { egBooks.add(b.id); continue; }
     let cmp = 0, ok = 0;
     for (const e of b.register) {
       const t = e.title && titles.get(baseNum(e.num));
@@ -87,15 +89,18 @@ export function egHits(idx, n) {
   for (const b of [idx.ref, ...idx.books.filter((x) => x !== idx.ref)]) {
     if (idx.egBooks.has(b.id)) {
       for (const e of b.register) if (baseNum(e.num) === want) out.push({ book: b, page: e.page, y: e.y || 0, num: e.num, title: e.title || '', how: 'nr' });
-    } else if (ts.length) {
+    } else {
+      // Hefte mit eigener Zählung: über die EG-Angabe unter dem Titel („EG 369“) oder über den Liedanfang
       const seen = new Set();
-      const cand = [...b.register.filter((e) => e.title).map((e) => ({ title: e.title, page: e.page, y: e.y || 0, num: e.num })),
-        ...(b.toc || []).map((e) => ({ title: e.t, page: e.page, y: e.y || 0, num: null }))];
+      const cand = [...b.register.filter((e) => e.title || e.eg).map((e) => ({ title: e.title || '', page: e.page, y: e.y || 0, num: e.num, eg: e.eg })),
+        ...(b.toc || []).map((e) => ({ title: e.t, page: e.page, y: e.y || 0, num: null, eg: e.eg }))];
       for (const c of cand) {
-        if (!ts.some((t) => sameTitle(t, c.title))) continue;
+        const byEg = c.eg && baseNum(c.eg) === want;
+        if (!byEg && !(ts.length && ts.some((t) => sameTitle(t, c.title)))) continue;
         const k = c.page + '|' + Math.round(c.y * 20);
         if (seen.has(k)) continue;
         seen.add(k);
+        delete c.eg;
         out.push({ book: b, ...c, how: 'titel' });
       }
     }

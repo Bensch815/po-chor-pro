@@ -148,7 +148,11 @@ function mergeInto(book, e) {
     const k = String(r.num).toLowerCase();
     if (gone.has(k + '|' + r.page)) continue;   // als falsch entfernt
     if (!have.has(k)) { book.register.push(r); have.add(k); n++; }
-    else if (r.title) { const m = book.register.find((x) => String(x.num).toLowerCase() === k); if (m && !m.title) { m.title = r.title; n++; } }
+    else if (r.title || r.eg) {
+      const m = book.register.find((x) => String(x.num).toLowerCase() === k);
+      if (m && r.title && !m.title) { m.title = r.title; n++; }
+      if (m && r.eg && !m.eg && m.page === r.page) { m.eg = r.eg; n++; }
+    }
   }
   sortRegister(book);
   if (+(e.tocGeprueft || 0) > +(book.tocGeprueft || 0) && (e.toc || []).length) {
