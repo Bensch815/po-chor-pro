@@ -1,0 +1,109 @@
+/* Gemeinsames Aussehen der Po-Chor-Pro-Anleitungen (Druck als A4-PDF über Edge) */
+@page { size: A4; margin: 14mm 15mm 16mm 15mm; }
+:root {
+  --braun: #8a5a12; --braun-d: #5e3c08; --creme: #f6f0e6; --papier: #fffaf0;
+  --tinte: #2b241b; --grau: #6b6257; --gruen: #2f7d4a; --rot: #b3261e; --orange: #e8780c;
+}
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: var(--tinte);
+  font-size: 10.6pt; line-height: 1.45; }
+h1, h2, h3 { color: var(--braun-d); line-height: 1.2; }
+h2 { font-size: 17pt; margin: 0 0 3mm; padding-bottom: 1.5mm; border-bottom: 2px solid var(--braun); break-after: avoid; }
+h3 { font-size: 12.5pt; margin: 5mm 0 2mm; break-after: avoid; }
+p { margin: 0 0 2.5mm; }
+a { color: var(--braun-d); }
+code, .mono { font-family: Consolas, "Courier New", monospace; font-size: 9.5pt; background: var(--creme); padding: 0 1.2mm; border-radius: 1mm; }
+.seite { break-before: page; }
+.nobreak { break-inside: avoid; }
+
+/* Titelband */
+.titel { background: linear-gradient(135deg, #a8701a, var(--braun) 45%, var(--braun-d)); color: #fff;
+  border-radius: 5mm; padding: 9mm 10mm; display: flex; gap: 8mm; align-items: center; margin-bottom: 7mm; }
+.titel img { width: 30mm; height: 30mm; border-radius: 6mm; box-shadow: 0 2mm 5mm rgba(0,0,0,.35); background: #fff; }
+.titel h1 { color: #fff; font-size: 27pt; margin: 0 0 1.5mm; letter-spacing: .2pt; }
+.titel .unter { font-size: 13pt; opacity: .95; margin: 0; }
+.titel .klein { font-size: 9.5pt; opacity: .85; margin-top: 2.5mm; }
+
+/* Schritte */
+.schritte { counter-reset: s; list-style: none; padding: 0; margin: 0 0 4mm; }
+.schritte > li { counter-increment: s; position: relative; padding: 0 0 3.2mm 11mm; break-inside: avoid; }
+.schritte > li::before { content: counter(s); position: absolute; left: 0; top: -.4mm; width: 7.5mm; height: 7.5mm;
+  border-radius: 50%; background: var(--braun); color: #fff; font-weight: 700; text-align: center; line-height: 7.5mm; font-size: 10.5pt; }
+.schritte > li::after { content: ""; position: absolute; left: 3.6mm; top: 8mm; bottom: .8mm; border-left: 1.2mm dotted #d9c7a7; }
+.schritte > li:last-child::after { display: none; }
+.schritte b.t { display: block; font-size: 11.2pt; margin-bottom: .6mm; }
+
+/* Kästen */
+.kasten { border-radius: 3mm; padding: 3mm 4mm 3mm 13mm; margin: 3mm 0 4mm; position: relative; break-inside: avoid; }
+.kasten::before { position: absolute; left: 3.5mm; top: 2.6mm; font-size: 14pt; line-height: 1; }
+.tipp { background: #eef6ef; border: 1px solid #b9dcc3; }
+.tipp::before { content: "💡"; }
+.achtung { background: #fdf0ee; border: 1px solid #efc2bc; }
+.achtung::before { content: "⚠️"; }
+.info { background: var(--creme); border: 1px solid #e4d6bd; }
+.info::before { content: "ℹ️"; }
+.kasten p:last-child { margin-bottom: 0; }
+
+/* Link-Karte mit QR-Code */
+.qr { display: flex; gap: 6mm; align-items: center; background: var(--papier); border: 1.5px solid var(--braun);
+  border-radius: 4mm; padding: 4mm 5mm; margin: 3mm 0 5mm; break-inside: avoid; }
+.qr img { width: 32mm; height: 32mm; }
+.qr .url { font-family: Consolas, monospace; font-size: 11.5pt; font-weight: 700; color: var(--braun-d); word-break: break-all; }
+.qr .was { font-size: 12pt; font-weight: 700; margin-bottom: 1mm; }
+
+/* Bildschirmfotos */
+.zeile { display: flex; gap: 7mm; align-items: flex-start; margin: 2mm 0 4mm; break-inside: avoid; }
+.zeile > .text { flex: 1; }
+.foto { margin: 0; flex: none; text-align: center; break-inside: avoid; }
+.foto img { display: block; border: 1px solid #d8ccb8; border-radius: 3mm; box-shadow: 0 1.2mm 3.5mm rgba(60,40,10,.22); }
+.foto figcaption { font-size: 8.6pt; color: var(--grau); margin-top: 1.6mm; }
+.w45 img { width: 45mm; } .w55 img { width: 55mm; } .w65 img { width: 65mm; } .w80 img { width: 80mm; } .w100 img { width: 100mm; }
+.fotos2 { display: flex; gap: 8mm; justify-content: center; margin: 3mm 0 4mm; break-inside: avoid; }
+
+/* Tasten-Optik für Knöpfe der App */
+.k { display: inline-block; border: 1px solid #cdbb9c; background: #fff; border-radius: 1.6mm; padding: 0 1.6mm;
+  font-size: 9.6pt; line-height: 1.5; white-space: nowrap; box-shadow: 0 .4mm 0 #e2d5bf; }
+.k.p { background: var(--braun); color: #fff; border-color: var(--braun-d); }
+
+/* Tabellen */
+table { width: 100%; border-collapse: collapse; margin: 2mm 0 4mm; font-size: 10pt; break-inside: auto; }
+th { background: var(--braun); color: #fff; text-align: left; padding: 1.6mm 2.4mm; font-weight: 600; }
+td { padding: 1.6mm 2.4mm; border-bottom: 1px solid #eadfcd; vertical-align: top; }
+tr { break-inside: avoid; }
+tr:nth-child(even) td { background: #fbf7f0; }
+td:first-child { font-weight: 600; width: 34%; }
+
+/* Inhaltsverzeichnis */
+.toc { columns: 2; column-gap: 10mm; padding-left: 5mm; margin: 0 0 4mm; }
+.toc li { margin-bottom: 1mm; }
+
+.fuss { margin-top: 6mm; padding-top: 2mm; border-top: 1px solid #e4d6bd; font-size: 8.6pt; color: var(--grau); }
+.zwei { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; }
+.karte { background: var(--papier); border: 1px solid #e4d6bd; border-radius: 3mm; padding: 3mm 4mm; break-inside: avoid; }
+.karte h3 { margin-top: 0; }
+
+/* ---- Bildschirm (Hilfe in der App) ---- */
+@media screen {
+  html { background: var(--papier); }
+  body { max-width: 860px; margin: 0 auto; padding: 14px 18px 80px; font-size: 16px; }
+  .titel { padding: 18px 20px; border-radius: 14px; margin-bottom: 18px; }
+  .titel h1 { font-size: 28px; }
+  .titel .unter { font-size: 17px; }
+  .titel .klein { font-size: 13px; }
+  h2 { font-size: 23px; margin-top: 30px; scroll-margin-top: 10px; }
+  h3 { font-size: 18px; }
+  .teil h2 { font-size: 24px; margin-top: 0; }
+  .teil { margin-top: 26px; }
+  .k { font-size: 14px; }
+  table { font-size: 15px; }
+  td:first-child { width: 36%; }
+  .fuss { font-size: 13px; }
+  .zeile { display: block; }
+  .kurz, .zwei { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)) !important; }
+  .toc { columns: 2 220px; }
+  .toc a { color: var(--braun-d); text-decoration: none; border-bottom: 1px dotted var(--braun); }
+  .nachoben { position: fixed; right: 14px; bottom: 14px; width: 46px; height: 46px; border-radius: 50%;
+    background: var(--braun); color: #fff; font-size: 22px; line-height: 46px; text-align: center;
+    text-decoration: none; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+}

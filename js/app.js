@@ -105,7 +105,7 @@ async function importPack() {
   await refresh();
 }
 import { el, toast, dialog, ask, promptText, keypad } from './ui.js';
-import { exportPdf, shareOrDownload, grayPagesToPdf } from './export.js';
+import { exportPdf, exportPages, shareOrDownload, grayPagesToPdf } from './export.js';
 import { buildScannerPages, canvasToGray } from './spielfolge.js';
 import { egIndex, egHits, egDialog, baseNum, egOfTitle } from './eg.js';
 import { openPageManager } from './pages.js';
@@ -122,6 +122,7 @@ const viewer = new Viewer($('#viewer'), {
   onAddToSetlist: (range) => addToSetlistDialog(range),
   onRelated: (book, piece) => relatedSettings(book, piece),
   onScannerPdf: (range) => scannerPdf([range], range.label || 'Stück'),
+  onMakeHeft: (setlistId) => heftFromSetlist(setlistId, true),
 });
 
 // ---------- Start ----------
@@ -144,6 +145,8 @@ async function init() {
   $('#btn-jump').onclick = () => globalJump();
   $('#btn-search').onclick = () => titleSearchDialog(({ bookId, page, y }) => openBook(bookId, { page, y }));
   $('#btn-settings').onclick = () => settingsDialog();
+  $('#btn-help').onclick = () => showHelp();
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#help')) closeHelp(); });
   $('#btn-new-setlist').onclick = () => newSetlist();
   await refresh();
   dropOldOmr();
@@ -152,7 +155,19 @@ async function init() {
 
 // ---------- Android-App: Zurück-Taste und geteilte Dateien ----------
 // Zurück: offenen Dialog schließen, sonst Notenansicht bzw. Setlist-Bearbeitung verlassen; false = App schließen
+// Hilfe: das Handbuch (ohne Bilder) in einer Ebene über der App – kommt mit der App, geht also auch offline
+function showHelp() {
+  if ($('#help')) return;
+  document.body.append(el('div', { id: 'help', class: 'help' },
+    el('div', { class: 'help-bar' },
+      el('b', {}, 'Hilfe · Handbuch'),
+      el('button', { class: 'btn', onclick: () => closeHelp() }, '✕ Schließen')),
+    el('iframe', { src: 'hilfe/index.html', title: 'Hilfe' })));
+}
+function closeHelp() { const h = $('#help'); if (h) h.remove(); }
+
 window.poChorBack = () => {
+  if ($('#help')) { closeHelp(); return true; }
   if (document.querySelector('.dlg-back')) {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     return true;
@@ -276,19 +291,33 @@ async function renderBooks() {
     return;
   }
   // Notenbücher: Hauptbuch zuerst, dann alphabetisch. Hefte: neueste zuerst.
+  // Selbst sortiert („⇅ Sortieren“): gespeicherte Reihenfolge zuerst, Neue dahinter in der üblichen Ordnung.
+  const order = s.shelfOrder || {};
+  const byOrder = (key, fallback) => (a, b) => {
+    const o = order[key] || [], ia = o.indexOf(a.id), ib = o.indexOf(b.id);
+    if (ia >= 0 || ib >= 0) return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib);
+    return fallback(a, b);
+  };
   const notenbuecher = books.filter((b) => b.kind !== 'heft' && !b.archived)
-    .sort((a, b) => (b.id === s.mainBook) - (a.id === s.mainBook) || a.name.localeCompare(b.name, 'de'));
-  const hefte = books.filter((b) => b.kind === 'heft' && !b.archived).sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    .sort(byOrder('book', (a, b) => (b.id === s.mainBook) - (a.id === s.mainBook) || a.name.localeCompare(b.name, 'de')));
+  const hefte = books.filter((b) => b.kind === 'heft' && !b.archived).sort(byOrder('heft', (a, b) => (b.addedAt || 0) - (a.addedAt || 0)));
   const archiv = books.filter((b) => b.archived).sort((a, b) => a.name.localeCompare(b.name, 'de'));
   const todo = [];
-  const shelf = (title, items) => {
+  const shelf = (title, items, key) => {
     if (!items.length) return;
-    const ul = el('ul', { class: 'shelf' });
-    list.append(el('h3', { class: 'shelf-title' }, title), ul);
+    const ul = el('ul', { class: 'shelf' + (shelfSorting === key ? ' sorting' : '') });
+    const sorting = shelfSorting === key;
+    const btn = items.length > 1 ? el('button', {
+      class: 'btn small shelf-sort' + (sorting ? ' primary' : ''),
+      onclick: () => { shelfSorting = sorting ? null : key; renderBooks(); },
+    }, sorting ? '✓ Fertig' : '⇅ Sortieren') : null;
+    list.append(el('h3', { class: 'shelf-title' }, el('span', {}, title), btn), ul);
+    if (sorting) list.insertBefore(el('p', { class: 'shelf-hint' }, 'Buch anfassen und an die gewünschte Stelle ziehen. „✓ Fertig“ beendet das Sortieren.'), ul);
     for (const b of items) ul.append(bookTile(b, s, todo));
+    if (sorting) makeSortable(ul, key);
   };
-  shelf('Notenbücher', notenbuecher);
-  shelf('Hefte & Programme', hefte);
+  shelf('Notenbücher', notenbuecher, 'book');
+  shelf('Hefte & Programme', hefte, 'heft');
   if (archiv.length) {
     // Archiv: eingeklappt, damit das Regal übersichtlich bleibt
     const ul = el('ul', { class: 'shelf' });
@@ -305,20 +334,59 @@ async function renderBooks() {
   }
 }
 
+// Regal sortieren: Bücher anfassen und verschieben; Reihenfolge wird in den Einstellungen gemerkt
+let shelfSorting = null;
+function makeSortable(ul, key) {
+  let drag = null;
+  const save = async () => {
+    const ids = [...ul.children].map((li) => li.dataset.id).filter(Boolean);
+    const s = await getSettings();
+    await saveSettings({ shelfOrder: { ...(s.shelfOrder || {}), [key]: ids } });
+  };
+  for (const li of ul.children) {
+    li.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.book-more')) return;
+      e.preventDefault();
+      drag = { li, id: e.pointerId };
+      li.classList.add('dragging');
+      try { li.setPointerCapture(e.pointerId); } catch {}
+    });
+    li.addEventListener('pointermove', (e) => {
+      if (!drag || drag.li !== li) return;
+      // Buch unter dem Finger suchen und das gezogene davor bzw. dahinter einsetzen
+      const under = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest && x.closest('li.book')).find((x) => x && x !== li && x.parentNode === ul);
+      if (!under) return;
+      const r = under.getBoundingClientRect();
+      const after = e.clientX > r.left + r.width / 2;
+      ul.insertBefore(li, after ? under.nextSibling : under);
+    });
+    const end = () => {
+      if (!drag || drag.li !== li) return;
+      li.classList.remove('dragging');
+      drag = null;
+      save();
+    };
+    li.addEventListener('pointerup', end);
+    li.addEventListener('pointercancel', end);
+  }
+}
+
 function bookTile(b, s, todo) {
   const img = el('img', { class: 'cover-img', alt: '', src: b.cover ? b.cover.data : null, hidden: !b.cover });
   const blank = el('div', { class: 'cover-blank', hidden: !!b.cover }, b.name);
   let meta = b.register.length ? `${b.register.length} Lieder` : `${b.pages} Seiten`;
   if (b.kind === 'heft' && b.addedAt) meta += ' · seit ' + new Date(b.addedAt).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
   if (!b.cover && !b.missing) todo.push({ b, img, blank });
-  return (el('li', { class: 'book' },
+  const sorting = shelfSorting && shelfSorting === (b.kind === 'heft' ? 'heft' : 'book') && !b.archived;
+  return (el('li', { class: 'book', 'data-id': b.id },
       el('div', { class: 'slot' }, el('button', {
         class: 'cover', title: b.name,
-        onclick: () => (b.missing ? toast('Bitte zuerst die PDF-Datei erneut importieren.') : openBook(b.id)),
+        onclick: () => (sorting ? null : b.missing ? toast('Bitte zuerst die PDF-Datei erneut importieren.') : openBook(b.id)),
       },
       img, blank,
       s.mainBook === b.id ? el('span', { class: 'cover-badge' }, 'Hauptbuch') : null,
-      b.missing ? el('span', { class: 'cover-badge missing' }, 'PDF fehlt') : null)),
+      b.missing ? el('span', { class: 'cover-badge missing' }, 'PDF fehlt') : null,
+      b.unlocked && b.kind !== 'heft' ? el('span', { class: 'cover-badge unlocked', title: 'Zum Korrigieren freigegeben' }, '🔓 freigegeben') : null)),
       el('div', { class: 'book-foot' },
         el('div', { class: 'book-text' },
           el('div', { class: 'book-title' }, b.name),
@@ -349,6 +417,7 @@ async function bookMenu(id) {
     body: el('p', {}, `${book.pages} Seiten · ${book.register.length} Liednummern im Register`),
     buttons: [
       book.kind === 'heft' ? null : { label: 'Als Hauptbuch', value: 'main' },
+      book.kind === 'heft' ? null : { label: book.unlocked ? '🔒 Wieder sperren' : '🔓 Zum Korrigieren freigeben', value: 'unlock' },
       { label: book.kind === 'heft' ? 'Zu den Notenbüchern' : 'Zu Hefte & Programme', value: 'kind' },
       { label: 'Register …', value: 'register' },
       { label: 'Cover-Seite wählen', value: 'cover' },
@@ -361,6 +430,23 @@ async function bookMenu(id) {
     ],
   });
   if (v === 'main') { await saveSettings({ mainBook: id }); toast('Hauptbuch gesetzt'); }
+  if (v === 'unlock') {
+    if (!book.unlocked) {
+      const ok = await dialog({
+        title: 'Zum Korrigieren freigeben',
+        body: el('div', {},
+          el('p', {}, `In „${book.name}“ sind dann alle Werkzeuge erlaubt (Stift, Radierer, Abdecken, Zeichen, Einfügen …) – z. B. um einen Druckfehler zu korrigieren.`),
+          el('p', { class: 'meta' }, 'Danach im Buch-Menü „🔒 Wieder sperren“. Die Korrekturen bleiben erhalten.')),
+        buttons: [{ label: 'Abbrechen', value: false }, { label: 'Freigeben', value: true, primary: true }],
+      });
+      if (!ok) return;
+    }
+    book.unlocked = !book.unlocked;
+    if (!book.unlocked) delete book.unlocked;
+    await saveBook(book);
+    toast(book.unlocked ? `„${book.name}“ ist zum Korrigieren freigegeben` : `„${book.name}“ ist wieder gesperrt`);
+    await refresh();
+  }
   if (v === 'kind') {
     book.kind = book.kind === 'heft' ? 'book' : 'heft';
     await saveBook(book);
@@ -525,6 +611,7 @@ async function renderSetlists() {
         el('div', { class: 'meta' }, `${sl.items.length} Stücke`)),
       el('div', { class: 'acts' },
         el('button', { class: 'btn primary', onclick: () => playSetlist(sl.id) }, 'Spielen'),
+        el('button', { class: 'btn', onclick: () => heftFromSetlist(sl.id, true) }, 'Notenheft'),
         el('button', { class: 'btn', onclick: () => exportSetlist(sl.id) }, 'PDF'),
         el('button', { class: 'btn', onclick: () => scannerSetlist(sl.id) }, 'Scanner-PDF'),
         el('button', { class: 'btn', onclick: () => editSetlist(sl.id) }, 'Bearbeiten'))));
@@ -571,6 +658,77 @@ async function exportSetlist(id) {
   for (const it of sl.items) for (const r of await itemRanges(it)) parts.push(r.step ? { ...r, label: `${r.label} · ${r.step}` } : r);
   if (!parts.length) { toast('Die Setlist ist leer.'); return; }
   await runExport(parts, `${sl.name}.pdf`);
+}
+
+// Notenheft aus einer Setlist: eigene Kopie der Seiten unter „Hefte & Programme“, in der gemalt werden darf.
+// Die Original-Bücher bleiben sauber. Vorhandene Zeichnungen werden eingebrannt; Sprungzeichen, Wiederholungs-
+// marken und Klammern gehen als echte Zeichen mit (Spielfolge funktioniert im Heft weiter).
+async function heftFromSetlist(id, open) {
+  const sl = await getSetlist(id);
+  const parts = [];
+  for (const it of sl.items) for (const r of await itemRanges(it)) parts.push({ ...r, title: r.step ? `${r.label} · ${r.step}` : (r.label || '') });
+  if (!parts.length) { toast('Die Setlist ist leer.'); return null; }
+  const ok = await dialog({
+    title: 'Notenheft anlegen',
+    body: el('div', {},
+      el('p', {}, `Aus „${sl.name}“ wird ein eigenes Notenheft (unter „Hefte & Programme“). Darin darfst du malen, Zeichen setzen, einfügen usw. – die Original-Bücher bleiben unverändert.`),
+      el('p', { class: 'meta' }, 'Später geänderte Setlists ändern das Heft nicht; dann einfach ein neues anlegen.')),
+    buttons: [{ label: 'Abbrechen', value: false }, { label: 'Anlegen', value: true, primary: true }],
+  });
+  if (!ok) return null;
+  const pages = [], starts = [];
+  for (const part of parts) {
+    starts.push({ part, idx: pages.length });
+    const last = part.to.y > 0.001 ? part.to.page : part.to.page - 1;
+    for (let p = part.from.page; p <= last; p++) {
+      pages.push({ bookId: part.bookId, page: p, y0: p === part.from.page ? part.from.y : 0, y1: p === part.to.page ? part.to.y : 1 });
+    }
+  }
+  let blob, last = 0;
+  try {
+    blob = await exportPages(pages, viewer, (i, n) => {
+      if (i === 0 || i === n || performance.now() - last > 1500) { last = performance.now(); toast(`Notenheft wird erstellt … ${i}/${n} Seiten`, 1800); }
+    }, { skip: (n) => n.type === 'nav' });
+  } catch (e) { console.error(e); toast('Notenheft ging nicht: ' + e.message, 4000); return null; }
+  const heftId = await importPdf(blob, `${sl.name} (Notenheft).pdf`, 'heft');
+  if (!heftId) return null;
+  const heft = await getBook(heftId);
+  // Stücke der Setlist als Register (Nummer = Platz in der Setlist)
+  heft.register = starts.map(({ part, idx }, i) => ({ num: String(i + 1), page: idx + 1, y: 0, ...(part.title ? { title: part.title } : {}) }));
+  // Sprungzeichen, Wiederholungsmarken, Klammern auf die neuen Seiten umrechnen
+  const books = new Map();
+  const src = async (bid) => { if (!books.has(bid)) books.set(bid, await getBook(bid)); return books.get(bid); };
+  const inPiece = (pg, page, y) => page === pg.page && y >= pg.y0 - 0.001 && (y < pg.y1 || pg.y1 >= 1);
+  const mapY = (pg, y) => Math.round(((y - pg.y0) / (pg.y1 - pg.y0)) * 10000) / 10000;
+  heft.notes = []; heft.marks = []; heft.brackets = [];
+  for (const [j, pg] of pages.entries()) {
+    const b = await src(pg.bookId);
+    if (!b) continue;
+    const k = 1 / (pg.y1 - pg.y0);
+    for (const n of b.notes || []) {
+      if (n.type !== 'nav' || !inPiece(pg, n.page, n.y + (n.h || 0) / 2)) continue;
+      heft.notes.push({ ...n, id: newId(), page: j + 1, y: mapY(pg, n.y), sp: n.sp * k, ...(n.h ? { h: n.h * k } : {}) });
+    }
+    for (const m of b.marks || []) {
+      if (!m.pts || !m.pts.length || !inPiece(pg, m.page, m.pts[0][1])) continue;
+      heft.marks.push({ ...m, id: newId(), page: j + 1, pts: m.pts.map(([x, y]) => [x, mapY(pg, y)]) });
+    }
+    for (const br of b.brackets || []) {
+      if (!br.start || !inPiece(pg, br.start.page, br.start.y)) continue;
+      // Ende im selben oder einem der folgenden Ausschnitte desselben Buchs suchen
+      for (let q = j; q < pages.length && pages[q].bookId === pg.bookId; q++) {
+        if (inPiece(pages[q], br.end.page, br.end.y)) {
+          heft.brackets.push({ ...br, id: newId(), start: { page: j + 1, y: mapY(pg, br.start.y) }, end: { page: q + 1, y: mapY(pages[q], br.end.y) } });
+          break;
+        }
+      }
+    }
+  }
+  await saveBook(heft);
+  await refresh();
+  toast(`Notenheft „${heft.name}“ angelegt – hier darf gemalt werden`, 3500);
+  if (open) openBook(heftId, { page: 1, y: 0 });
+  return heftId;
 }
 
 async function scannerSetlist(id) {

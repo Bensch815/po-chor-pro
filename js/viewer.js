@@ -1,10 +1,10 @@
 // Notenansicht: Anzeigen, Umblättern, Vorbereiten (Marken, Klammern, Liedanfänge).
 import { renderPage, pageAspect } from './pdf.js';
-import { getBands } from './lines.js';
+import { getBands, detectBands, deskew, setBandFix, forgetBands, fixHidden } from './lines.js';
 import { Stream, buildSegments, posCmp, sameCursor, cropTop } from './stream.js';
 import { getSettings, saveSettings, getBook, saveBook, newId, sortRegister, findEntry, pieceAt, pieceEnd, pdfPageFor, printedPage, rangeEndAfter, tocAt } from './store.js';
 import { el, toast, keypad, promptText, dialog, nextNum, suffixRow, applySuffix, normNum } from './ui.js';
-import { STAMPS, stampInfo, drawStamp, stampIcon } from './stamps.js';
+import { STAMPS, STAMP_GROUPS, stampInfo, drawStamp, stampIcon } from './stamps.js';
 import { pageCanvasWithNotes } from './export.js';
 import { titleSearchDialog } from './search.js';
 import { Metronome } from './metro.js';
@@ -24,6 +24,8 @@ const BRACKET = 'rgba(110,60,200,0.9)';
 const PEN_COLORS = ['#d32f2f', '#1565c0', '#2e7d32', '#111111'];
 const HL_COLORS = ['#ffeb3b', '#76ff03', '#40c4ff', '#ff6ee0'];
 const STROKE_TOOLS = new Set(['repeat', 'pen', 'hl', 'rub']);
+// Malwerkzeuge: nur in Heften/Programmen (Notenhefte aus Setlists), nicht in den Original-Notenbüchern
+const PAINT_TOOLS = new Set(['pen', 'hl', 'rub', 'rect', 'text', 'stamp', 'paste', 'rowdel']);
 const SIZE = {
   pen: { s: 0.0022, m: 0.0038, l: 0.0065 },   // Anteil der Seitenbreite
   hl: { s: 0.016, m: 0.026, l: 0.04 },
@@ -61,14 +63,16 @@ const FLOWS = {
 const PULSE_STYLES = [['kreis', 'Kreis'], ['wellen', 'Wellen'], ['blinken', 'Blinken'], ['puls', 'Aufschwellen']];
 
 const FINGER_OFFSET = 80;   // Stempel erscheint so viele CSS-Pixel über dem Finger
+const RUB_OFFSET = 70;      // Radierer arbeitet so viele CSS-Pixel über dem Finger (als Kreis angezeigt)
 const LOUPE_R = 70;         // Radius der Lupe (CSS-Pixel)
 
 export class Viewer {
-  constructor(root, { onClose, onAddToSetlist, onScannerPdf, onRelated }) {
+  constructor(root, { onClose, onAddToSetlist, onScannerPdf, onRelated, onMakeHeft }) {
     this.root = root;
     this.onClose = onClose;
     this.onAddToSetlist = onAddToSetlist;
     this.onScannerPdf = onScannerPdf;
+    this.onMakeHeft = onMakeHeft;
     this.onRelated = onRelated;
     this.canvas = root.querySelector('#sheet');
     this.ctx = this.canvas.getContext('2d');
@@ -401,6 +405,7 @@ export class Viewer {
       }
     });
     if (this.edit && (this.edit.pending || this.edit.flow)) this.drawPending();
+    if (this.edit && this.movable) this.drawMovable();
     if (this.edit && this.edit.cover) this.drawCoverHandles();
     this.player.drawMarks();
     this.updateStatus();
@@ -543,7 +548,7 @@ export class Viewer {
       ctx.strokeStyle = '#111'; ctx.lineWidth = 0.16 * sp;
       for (const ly of n.ledgers || []) { ctx.beginPath(); ctx.moveTo(x - 1.05 * sp, m.y(ly)); ctx.lineTo(x + 1.05 * sp, m.y(ly)); ctx.stroke(); }
       ctx.restore();
-      drawStamp(ctx, n.stamp, x, m.y(n.y), sp, { down: n.down });
+      drawStamp(ctx, n.stamp, x, m.y(n.y), sp, { down: n.down, onLine: n.onLine, len: n.len });
     } else if (n.type === 'nav') {
       const pxPerY = it.h / (it.band.y1 - it.band.y0);
       drawNav(ctx, n.kind, m.x(n.x), m.y(n.y), n.sp * pxPerY, (n.h || 4 * n.sp) * pxPerY);
@@ -563,9 +568,14 @@ export class Viewer {
     const t = this.tmpCanvas || (this.tmpCanvas = document.createElement('canvas'));
     t.width = W; t.height = H;
     const c = t.getContext('2d');
-    c.strokeStyle = '#fff'; c.lineWidth = n.w * dw; c.lineCap = 'round'; c.lineJoin = 'round';
-    tracePath(c, n.pts, (x) => x * dw, (y) => m.y(y) - it.top);
-    c.stroke();
+    if (n.box) {   // Kästchen-Radierer: alles im Kästchen weg
+      c.fillStyle = '#fff';
+      c.fillRect(n.box.x * dw, m.y(n.box.y) - it.top, n.box.w * dw, m.y(n.box.y + n.box.h) - m.y(n.box.y));
+    } else {
+      c.strokeStyle = '#fff'; c.lineWidth = n.w * dw; c.lineCap = 'round'; c.lineJoin = 'round';
+      tracePath(c, n.pts, (x) => x * dw, (y) => m.y(y) - it.top);
+      c.stroke();
+    }
     if (img && it.band.lines) {
       c.globalCompositeOperation = 'source-atop';
       for (const [l0, l1] of it.band.lines) {
@@ -838,6 +848,7 @@ export class Viewer {
       if (pan) return;
       if (fingers.size === 2) {
         // angefangenes Zeichnen/Setzen verwerfen
+        if (placing && placing.moving) this.cancelMove(placing.moving);
         start = null; drawing = null; boxing = null; placing = null; vdrag = null;
         pan = { y: avgY() };
         this.render();
@@ -845,13 +856,44 @@ export class Viewer {
       }
       start = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
       const tool = this.edit && this.edit.tool;
-      if (tool && STROKE_TOOLS.has(tool)) {
-        const p = this.hit(e.clientX, e.clientY);
+      if (tool && PAINT_TOOLS.has(tool)) {
+        const p0 = this.hit(e.clientX, e.clientY - (tool === 'text' || tool === 'rowdel' || tool === 'rect' ? 0 : FINGER_OFFSET)) || this.hit(e.clientX, e.clientY);
+        if (p0 && this.isOriginal(p0.bookId)) { start = null; this.lockedHint(); return; }
+      }
+      const rubBox = tool === 'rub' && this.style.rubBox;
+      if (tool && STROKE_TOOLS.has(tool) && !rubBox) {
+        const off = tool === 'rub' ? RUB_OFFSET : 0;
+        const p = this.hit(e.clientX, e.clientY - off);
         if (p) {
-          drawing = { tool, page: p.page, bookId: p.bookId, item: p.item, pts: [[p.x, p.y]], ...this.strokeStyleFor(tool, p.item) };
-          if (tool === 'hl' && !this.style.hlFree) drawing.snap = this.ctx.getImageData(0, 0, c.width, c.height);
+          drawing = { tool, off, page: p.page, bookId: p.bookId, item: p.item, pts: [[p.x, p.y]], ...this.strokeStyleFor(tool, p.item) };
+          if ((tool === 'hl' && !this.style.hlFree) || tool === 'rub') drawing.snap = this.ctx.getImageData(0, 0, c.width, c.height);
+          if (tool === 'rub') this.drawRubPreview(drawing, e.clientY);
           c.setPointerCapture(e.pointerId);
         }
+      } else if ((tool === 'stamp' || tool === 'paste' || tool === 'nav') && this.movable && this.movableAt(e.clientX, e.clientY)) {
+        // zuletzt Gesetztes anfassen und verschieben
+        const mv = this.movable, book = this.books.get(mv.bookId);
+        const k = (book.notes || []).findIndex((x) => x.id === mv.id);
+        if (k < 0) { this.movable = null; return; }
+        const orig = book.notes[k];
+        book.notes.splice(k, 1);                 // während des Ziehens ausblenden
+        const ex = e.clientX, ey = e.clientY;
+        const moving = { mv, orig, index: k, dx: 0, dy: 0 };
+        placing = { base: null, target: null, moving };
+        c.setPointerCapture(e.pointerId);
+        // eingefügte Zeile: Seite ohne sie anzeigen (Zeilen wieder wie vorher)
+        const shown = mv.mode === 'rows' ? (fixHidden.add(mv.id), forgetBands(mv.bookId), this.rebuildHere()) : this.render();
+        shown.then(() => {
+          if (!placing || placing.moving !== moving) return;
+          const sc = this.movableAnchor(mv, orig);
+          if (!sc) { this.cancelMove(moving); placing = null; return; }
+          moving.dx = sc.x - ex; moving.dy = sc.y - ey;
+          const base = document.createElement('canvas');
+          base.width = c.width; base.height = c.height;
+          base.getContext('2d').drawImage(c, 0, 0);
+          placing.base = base;
+          this.previewStamp(placing, ex, ey);
+        });
       } else if (tool === 'paste' && !this.clipboard) {
         toast('Zuerst mit „Kopieren“ einen Bereich aufziehen');
       } else if (tool === 'stamp' || tool === 'paste' || tool === 'nav') {
@@ -863,10 +905,10 @@ export class Viewer {
         this.previewStamp(placing, e.clientX, e.clientY);
       } else if (tool === 'rect' && this.edit.cover && (vdrag = this.coverVertexAt(e.clientX, e.clientY))) {
         c.setPointerCapture(e.pointerId);
-      } else if (tool === 'rect' || tool === 'copy' || tool === 'play') {
+      } else if (tool === 'rect' || tool === 'copy' || tool === 'play' || rubBox) {
         const p = this.hit(e.clientX, e.clientY);
         if (p) {
-          boxing = { tool, page: p.page, bookId: p.bookId, x0: p.x, y0: p.y, x1: p.x, y1: p.y,
+          boxing = { tool: rubBox ? 'rubbox' : tool, page: p.page, bookId: p.bookId, x0: p.x, y0: p.y, x1: p.x, y1: p.y,
             snap: this.ctx.getImageData(0, 0, c.width, c.height) };
           c.setPointerCapture(e.pointerId);
         }
@@ -885,7 +927,7 @@ export class Viewer {
         return;
       }
       const r = c.getBoundingClientRect(), dpr = this.dpr, ctx = this.ctx;
-      if (placing) { this.previewStamp(placing, e.clientX, e.clientY); return; }
+      if (placing) { if (placing.base) this.previewStamp(placing, e.clientX, e.clientY); return; }
       if (vdrag) {
         const p = this.hit(e.clientX, e.clientY, vdrag.note.page);
         if (!p) return;
@@ -902,7 +944,7 @@ export class Viewer {
         const sx = (start.x - r.left) * dpr, sy = (start.y - r.top) * dpr;
         const ex = (e.clientX - r.left) * dpr, ey = (e.clientY - r.top) * dpr;
         ctx.save();
-        ctx.fillStyle = boxing.tool === 'copy' ? 'rgba(0,110,200,0.12)' : boxing.tool === 'play' ? 'rgba(255,115,0,0.12)' : 'rgba(255,255,255,0.85)';
+        ctx.fillStyle = boxing.tool === 'copy' ? 'rgba(0,110,200,0.12)' : boxing.tool === 'play' ? 'rgba(255,115,0,0.12)' : boxing.tool === 'rubbox' ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.85)';
         ctx.fillRect(sx, sy, ex - sx, ey - sy);
         ctx.strokeStyle = '#8a5a12'; ctx.lineWidth = 2 * dpr; ctx.setLineDash([8 * dpr, 6 * dpr]);
         ctx.strokeRect(sx, sy, ex - sx, ey - sy);
@@ -910,18 +952,19 @@ export class Viewer {
         return;
       }
       if (!drawing) return;
-      const p = this.hit(e.clientX, e.clientY, drawing.page);
+      const p = this.hit(e.clientX, e.clientY - drawing.off, drawing.page);
       if (!p) return;
       drawing.pts.push([p.x, p.y]);
+      if (drawing.tool === 'rub') { this.drawRubPreview(drawing, e.clientY); return; }
       if (drawing.snap) {
-        // gerader Marker: Vorschau als gerade Linie (waagerecht oder senkrecht)
+        // gerader Marker: Vorschau als gerade Linie (waagerecht oder senkrecht) oder als Winkel
         ctx.putImageData(drawing.snap, 0, 0);
         const it = drawing.item, W = c.width, dw = W * it.scale, ddx = (W - dw) / 2, m = this.mapper(it, ddx, dw);
-        const [a, b] = straighten(drawing.pts, dw, it.h / (it.band.y1 - it.band.y0));
+        const sp = straighten(drawing.pts, dw, it.h / (it.band.y1 - it.band.y0));
         ctx.save();
-        ctx.strokeStyle = drawing.preview; ctx.lineWidth = drawing.previewW; ctx.lineCap = 'round';
+        ctx.strokeStyle = drawing.preview; ctx.lineWidth = drawing.previewW; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
         ctx.globalCompositeOperation = 'multiply';
-        ctx.beginPath(); ctx.moveTo(m.x(a[0]), m.y(a[1])); ctx.lineTo(m.x(b[0]), m.y(b[1])); ctx.stroke(); ctx.restore();
+        tracePath(ctx, sp, (x) => m.x(x), (y) => m.y(y)); ctx.stroke(); ctx.restore();
         return;
       }
       // direkt mitzeichnen
@@ -946,7 +989,9 @@ export class Viewer {
       }
       if (placing) {
         const pl = placing; placing = null;
-        if (pl.target) this.addNote(pl.target.bookId, pl.target.note);
+        if (pl.moving) { this.finishMove(pl); return; }
+        if (pl.target && pl.target.note.type === 'img') this.pasteAsk(pl.target);
+        else if (pl.target) this.addNote(pl.target.bookId, pl.target.note);
         else this.render();
         return;
       }
@@ -961,7 +1006,13 @@ export class Viewer {
         if (bx.tool === 'play') { this.playBox(bx, dist < 12); return; }
         if (dist < 12) {
           if (bx.tool === 'rect') { this.coverTap(s.x, s.y); return; }
-          toast('Zum Kopieren einen Bereich aufziehen'); this.render(); return;
+          toast(bx.tool === 'rubbox' ? 'Zum Radieren ein Kästchen aufziehen' : 'Zum Kopieren einen Bereich aufziehen'); this.render(); return;
+        }
+        if (bx.tool === 'rubbox') {
+          const x0 = Math.max(0, Math.min(bx.x0, bx.x1)), y0 = Math.min(bx.y0, bx.y1);
+          const box = { x: round4(x0), y: round4(y0), w: round4(Math.min(1, Math.max(bx.x0, bx.x1)) - x0), h: round4(Math.abs(bx.y1 - bx.y0)) };
+          this.addNote(bx.bookId, { type: 'rub', page: bx.page, box, w: 0 });
+          return;
         }
         if (bx.tool === 'copy') { this.copyRegion(bx); return; }
         this.addCover(bx);
@@ -970,7 +1021,7 @@ export class Viewer {
       if (drawing) {
         const d = drawing; drawing = null;
         let pts = simplify(d.pts.map(([x, y]) => [round4(x), round4(y)]), d.tool === 'pen' ? 0.002 : 0.006);
-        if (d.snap) {
+        if (d.snap && d.tool === 'hl') {
           const it = d.item, dw = this.canvas.width * it.scale;
           pts = straighten(d.pts, dw, it.h / (it.band.y1 - it.band.y0)).map(([x, y]) => [round4(x), round4(y)]);
         }
@@ -994,7 +1045,11 @@ export class Viewer {
         if (rx < 1 / 3) this.prev(); else this.next();
       }
     });
-    c.addEventListener('pointercancel', (e) => { fingers.delete(e.pointerId); if (!fingers.size) pan = null; start = null; drawing = null; boxing = null; placing = null; vdrag = null; this.render(); });
+    c.addEventListener('pointercancel', (e) => {
+      fingers.delete(e.pointerId); if (!fingers.size) pan = null;
+      if (placing && placing.moving) this.cancelMove(placing.moving);
+      start = null; drawing = null; boxing = null; placing = null; vdrag = null; this.render();
+    });
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     // Mausrad (am PC): ebenfalls zeilenweise
     let wheel = 0;
@@ -1277,25 +1332,31 @@ export class Viewer {
 
   // ---------- Vorbereiten ----------
   setEdit(tool) {
+    if (tool && PAINT_TOOLS.has(tool) && this.layout && this.layout.items.length &&
+        this.layout.items.every((it) => this.isOriginal(it.band.bookId))) { this.lockedHint(); return; }
     this.commitCover();
+    this.movable = null;   // zuletzt Gesetztes ist damit endgültig
     this.edit = tool ? { tool, pending: null } : null;
     this.ebar.hidden = !tool;
     for (const b of this.ebar.querySelectorAll('[data-tool]')) b.classList.toggle('on', b.dataset.tool === tool);
+    const allOrig = !!(this.layout && this.layout.items.length && this.layout.items.every((it) => this.isOriginal(it.band.bookId)));
+    for (const b of this.ebar.querySelectorAll('[data-tool]')) b.classList.toggle('locked', allOrig && PAINT_TOOLS.has(b.dataset.tool));
     const hints = {
       repeat: 'Mit dem Finger über den Beginn der Wiederholung streichen (orange).',
       bracket: 'Anfang des Abschnitts antippen, dann das Ende. Danach die Nummer(n) eingeben.',
       piece: 'Dort antippen, wo ein Lied beginnt (am Titel). Dann die Liednummer eingeben.',
       erase: 'Eine Marke, Klammer, Notiz oder einen Liedanfang antippen, um sie zu löschen. Auch Radiertes kommt so zurück.',
       pen: 'Mit dem Finger schreiben. Farbe und Strichstärke unten wählen.',
-      hl: 'Über eine Stelle streichen, um sie farbig zu markieren. „gerade“: der Strich wird exakt waagerecht oder senkrecht.',
-      rub: 'Über Noten streichen: Sie verschwinden, die Notenlinien bleiben stehen.',
+      hl: 'Über eine Stelle streichen, um sie farbig zu markieren. „gerade“: der Strich wird exakt waagerecht oder senkrecht; um eine Ecke gezogen entsteht ein Winkel (waagerecht + senkrecht).',
+      rub: 'Über Noten streichen: Radiert wird im Kreis über dem Finger – so bleibt die Stelle sichtbar. „▭ Kästchen“: ein Kästchen aufziehen, alles darin verschwindet. Die Notenlinien bleiben stehen.',
       rect: 'Ein Rechteck aufziehen, um eine Stelle weiß abzudecken. Überschneidende Rechtecke werden eine Fläche. Die roten Ecken lassen sich verschieben; „✓ Fläche fertig“ bestätigt. Eine vorhandene Fläche antippen, um sie wieder zu bearbeiten.',
       text: 'Dort antippen, wo der Text stehen soll. Vorhandenen Text antippen, um ihn zu ändern.',
       play: 'Kästchen um eine Stelle ziehen – sie wird vorgespielt (Schleife, Tempo und Stimmen im Feld oben). Eine Zeile antippen = ganze Zeile; „Ganzes Stück“ spielt das Stück. Die Notenerkennung ist ein Versuch und kann sich irren.',
+      rowdel: 'Eine Zeile (ein Notensystem) antippen: Sie wird entfernt und die Zeilen darunter rücken nach oben. ↶ oder „Löschen“ auf dem nachgerückten Teil holt sie zurück.',
       copy: 'Einen Bereich aufziehen (z. B. einen Takt oder eine Zeile). Danach mit „Einfügen“ an anderer Stelle einsetzen.',
-      paste: 'Finger aufsetzen: Der kopierte Bereich erscheint über dem Finger und rastet auf die Notenlinien ein. Loslassen setzt ihn.',
-      nav: 'Sprungzeichen wählen und auf das gedruckte Zeichen legen (Finger aufsetzen – es erscheint darüber, loslassen setzt es). Mit „Spielfolge: an“ blättert das Pedal danach – beim Spielen immer nur vorwärts blättern, auch die Sprünge zurück macht die App selbst. ⊕ an beide Stellen legen (Absprung und Coda). „▶“ = Stückanfang für D.C., falls das Buch keine Liednummern hat. Noten verschieben: mit zwei Fingern wischen.',
-      stamp: 'Zeichen wählen, dann den Finger aufsetzen: Das Zeichen erscheint über dem Finger und rastet auf Linie/Zwischenraum ein. Loslassen setzt es.',
+      paste: 'Finger aufsetzen: Der kopierte Bereich erscheint über dem Finger und rastet auf die Notenlinien ein. Beim Loslassen fragt die App: überdecken oder die Zeile auseinanderschieben und dazwischensetzen. Das zuletzt Gesetzte (blau umrandet) lässt sich noch anfassen und verschieben, bis das nächste gesetzt oder das Werkzeug gewechselt wird.',
+      nav: 'Sprungzeichen wählen und auf das gedruckte Zeichen legen (Finger aufsetzen – es erscheint darüber, loslassen setzt es). Mit „Spielfolge: an“ blättert das Pedal danach – beim Spielen immer nur vorwärts blättern, auch die Sprünge zurück macht die App selbst. ⊕ an beide Stellen legen (Absprung und Coda). „▶“ = Stückanfang für D.C., falls das Buch keine Liednummern hat. Noten verschieben: mit zwei Fingern wischen. Das zuletzt Gesetzte (blau umrandet) lässt sich noch anfassen und verschieben, bis das nächste gesetzt oder das Werkzeug gewechselt wird.',
+      stamp: 'Zeichen wählen, dann den Finger aufsetzen: Das Zeichen erscheint über dem Finger und rastet auf Linie/Zwischenraum ein. Loslassen setzt es. Bogen und Gabel (cresc./decresc.): am Anfang aufsetzen und bis zum Ende ziehen. Violin- und Bassschlüssel rasten auf ihre Linie ein. Hals: automatisch nach Lage oder von Hand (z. B. bei Stimmkreuzung). Das zuletzt Gesetzte (blau umrandet) lässt sich noch anfassen und verschieben, bis das nächste gesetzt oder das Werkzeug gewechselt wird.',
     };
     this.root.querySelector('#eb-hint').textContent = tool ? hints[tool] || '' : '';
     this.syncStyle();
@@ -1312,6 +1373,7 @@ export class Viewer {
     if (row.hidden) return;
     const box = this.root.querySelector('#eb-colors');
     box.replaceChildren();
+    box.classList.remove('big');
     if (tool === 'rect') {
       this.root.querySelector('#eb-sizes').hidden = true;
       box.classList.remove('stamps');
@@ -1331,14 +1393,39 @@ export class Viewer {
       box.append(el('button', { class: 'btn small', title: 'Wie das Ziel-Zeichen beim Sprung auf sich aufmerksam macht – antippen wechselt und führt vor', onclick: () => this.cyclePulse() }, `Blickfang: ${ps[1]} ▸`));
       return;
     }
-    if (tool === 'stamp') {
-      for (const st of STAMPS) {
-        const b = el('button', { class: 'stamp-btn' + (this.style.stamp === st.id ? ' on' : ''), title: st.label });
-        b.append(stampIcon(st.id, 34));
-        b.onclick = () => { this.style.stamp = st.id; this.saveStyle(); this.syncStyle(); };
-        box.append(b);
+    if (tool === 'stamp' || (tool === 'rub' && this.edit.fromStamps)) {
+      // eigenes großes Feld: Zeichen nach Gruppen, darunter Hals-Richtung und Radierer
+      this.root.querySelector('#eb-sizes').hidden = tool !== 'rub';
+      box.classList.add('big', 'stamps');
+      const stem = this.style.stem || 'auto';
+      for (const [g, label] of STAMP_GROUPS) {
+        const grp = el('div', { class: 'stamp-group' }, el('span', { class: 'stamp-glabel' }, label));
+        for (const st of STAMPS.filter((x) => x.group === g && !x.hidden)) {
+          const b = el('button', { class: 'stamp-btn' + (tool === 'stamp' && this.style.stamp === st.id ? ' on' : ''), title: st.label });
+          b.append(stampIcon(st.id, 34, stem === 'down'));
+          b.onclick = () => { this.style.stamp = st.id; this.saveStyle(); if (this.edit.tool !== 'stamp') this.setEdit('stamp'); else this.syncStyle(); };
+          grp.append(b);
+        }
+        box.append(grp);
       }
+      const ctl = el('div', { class: 'stamp-group' }, el('span', { class: 'stamp-glabel' }, 'Hals'));
+      for (const [v, t, title] of [['auto', 'automatisch', 'nach Lage im System: obere Hälfte Hals nach unten, untere nach oben'],
+        ['up', '↑ oben (Oberstimme)', 'Hals immer nach oben, Bogen unten'], ['down', '↓ unten (Unterstimme)', 'Hals immer nach unten, Bogen oben']]) {
+        ctl.append(el('button', { class: 'btn small' + (stem === v ? ' on' : ''), title, onclick: () => { this.style.stem = v; this.saveStyle(); this.syncStyle(); } }, t));
+      }
+      ctl.append(el('button', { class: 'btn small eb-rub' + (tool === 'rub' ? ' on' : ''), title: 'Radierer (Kreis über dem Finger)',
+        onclick: () => { this.setEdit('rub'); this.edit.fromStamps = true; this.syncStyle(); } }, '⌫ Radierer'));
+      if (tool === 'rub') ctl.append(el('button', { class: 'btn small', title: 'mit dem Finger streichen oder ein Kästchen aufziehen',
+        onclick: () => { this.style.rubBox = !this.style.rubBox; this.saveStyle(); this.syncStyle(); } }, this.style.rubBox ? '▭ Kästchen' : '〰 Streichen'));
+      box.append(ctl);
+      if (tool === 'rub') for (const b of this.root.querySelectorAll('[data-size]')) b.classList.toggle('on', b.dataset.size === this.style.size);
       return;
+    }
+    if (tool === 'rub') {
+      const b = el('button', { class: 'btn small hl-mode', title: 'mit dem Finger streichen oder ein Kästchen aufziehen (alles darin weg, Notenlinien bleiben)' },
+        this.style.rubBox ? '▭ Kästchen' : '〰 Streichen');
+      b.onclick = () => { this.style.rubBox = !this.style.rubBox; this.saveStyle(); this.syncStyle(); };
+      box.append(b);
     }
     if (tool === 'hl') {
       const b = el('button', { class: 'btn small hl-mode', title: 'gerade (waagerecht/senkrecht) oder frei Hand' },
@@ -1374,6 +1461,29 @@ export class Viewer {
     return { w, color, preview: tool === 'hl' ? hexA(color, 0.4) : color, previewW: w * dw };
   }
 
+  // Radierer-Vorschau: bisher Radiertes weiß, die Radierspitze als Kreis über dem Finger
+  drawRubPreview(d, fingerY) {
+    const ctx = this.ctx, c = this.canvas, dpr = this.dpr;
+    ctx.putImageData(d.snap, 0, 0);
+    const it = d.item, W = c.width, dw = W * it.scale, dx = (W - dw) / 2, m = this.mapper(it, dx, dw);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, it.top, W, it.h); ctx.clip();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = d.previewW; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    tracePath(ctx, d.pts, (x) => m.x(x), (y) => m.y(y)); ctx.stroke();
+    ctx.restore();
+    const [lx, ly] = d.pts[d.pts.length - 1], X = m.x(lx), Y = m.y(ly), R = Math.max(6 * dpr, d.previewW / 2);
+    const r = c.getBoundingClientRect(), fy = (fingerY - r.top) * dpr;
+    ctx.save();
+    ctx.setLineDash([4 * dpr, 4 * dpr]); ctx.strokeStyle = 'rgba(138,90,18,0.45)'; ctx.lineWidth = 1.5 * dpr;
+    ctx.beginPath(); ctx.moveTo(X, Y + R); ctx.lineTo(X, fy - 18 * dpr); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineWidth = 2.5 * dpr; ctx.strokeStyle = '#8a5a12';
+    ctx.beginPath(); ctx.arc(X, Y, R, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = 1 * dpr; ctx.strokeStyle = '#fff';
+    ctx.beginPath(); ctx.arc(X, Y, R + 2 * dpr, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+
   // ---------- Speichern mit Rückgängig ----------
   async save(book) {
     const before = this.snaps.get(book.id), after = snapOf(book);
@@ -1400,6 +1510,7 @@ export class Viewer {
     this.snaps.set(op.id, state);
     await saveBook(book);
     this.syncUndo();
+    forgetBands(op.id);   // umgebaute Seiten (Zeilen eingefügt) gelten nur, solange die Einfügung besteht
     await this.rebuildHere();
   }
   syncUndo() {
@@ -1414,20 +1525,24 @@ export class Viewer {
   }
 
   // Ziel für einen Stempel berechnen: über dem Finger, eingerastet auf Linie/Zwischenraum
-  stampTarget(cx, cy) {
+  stampTarget(cx, cy, stampId) {
     const p = this.hit(cx, cy - FINGER_OFFSET);
     if (!p) return null;
-    const id = this.style.stamp || 'q', info = stampInfo(id);
+    const id = stampId || this.style.stamp || 'q', info = stampInfo(id);
     const b = p.item.band;
-    let y = p.y, sp = b.space || 0.008, ledgers = [], down = false;
+    let y = p.y, sp = b.space || 0.008, ledgers = [], down = false, onLine = false;
+    const stem = this.style.stem || 'auto';
     const staff = nearestStaff(b, p.y);
     if (staff) {
       sp = staff.sp;
-      if (info.head || info.snap) {
-        const k = Math.round((p.y - staff.top) / (sp / 2));
+      if (info.clefLine != null) y = staff.top + info.clefLine * sp;
+      else if (info.head || info.snap) {
+        let k = Math.round((p.y - staff.top) / (sp / 2));
+        if (info.lineOnly) k = 2 * Math.round(k / 2);
         const last = 2 * (staff.n - 1);
         if (k >= -9 && k <= last + 9) {
           y = staff.top + k * sp / 2;
+          onLine = k % 2 === 0;
           if (info.head) {
             for (let j = -2; j >= k; j -= 2) ledgers.push(round4(staff.top + j * sp / 2));
             for (let j = last + 2; j <= k; j += 2) ledgers.push(round4(staff.top + j * sp / 2));
@@ -1435,18 +1550,22 @@ export class Viewer {
           }
         }
       }
+      // Bogen automatisch: in der oberen Hälfte darüber, in der unteren darunter
+      if (info.drag && !info.free) down = p.y > (staff.top + staff.bottom) / 2;
     }
-    return {
-      bookId: p.bookId, item: p.item,
-      note: { type: 'stamp', stamp: id, page: p.page, x: round4(p.x), y: round4(y), sp: round4(sp), ledgers, down },
-    };
+    // Hals (bzw. Bogen) von Hand: Oberstimme ↑ (Bogen unten), Unterstimme ↓ (Bogen oben)
+    if (stem !== 'auto' && (info.head || info.drag)) down = info.drag ? stem === 'up' : stem === 'down';
+    const note = { type: 'stamp', stamp: id, page: p.page, x: round4(p.x), y: round4(y), sp: round4(sp), ledgers, down };
+    if (onLine && info.dotted) note.onLine = true;
+    if (info.drag) note.len = 3;
+    return { bookId: p.bookId, item: p.item, note };
   }
 
   // Ziel für ein Sprungzeichen: über dem Finger; 𝄆/𝄇 rasten auf die Höhe des Notensystems ein
-  navTarget(cx, cy) {
+  navTarget(cx, cy, navKind) {
     const p = this.hit(cx, cy - FINGER_OFFSET);
     if (!p) return null;
-    const kind = this.style.nav || 'segno';
+    const kind = navKind || this.style.nav || 'segno';
     const b = p.item.band;
     const staff = nearestStaff(b, p.y);
     const sp = staff ? staff.sp : (b.space || 0.008);
@@ -1524,7 +1643,19 @@ export class Viewer {
     const ctx = this.ctx, dpr = this.dpr, c = this.canvas;
     ctx.drawImage(pl.base, 0, 0);
     const tool = this.edit && this.edit.tool;
-    const t = tool === 'paste' ? this.pasteTarget(cx, cy) : tool === 'nav' ? this.navTarget(cx, cy) : this.stampTarget(cx, cy);
+    let t;
+    if (pl.moving) t = this.movingTarget(pl.moving, cx, cy);
+    else t = tool === 'paste' ? this.pasteTarget(cx, cy) : tool === 'nav' ? this.navTarget(cx, cy) : this.stampTarget(cx, cy);
+    if (t && !pl.moving && tool === 'stamp' && stampInfo(t.note.stamp).drag) {
+      // Bogen: erster Punkt bleibt, Ziehen bestimmt die Länge (nach links oder rechts)
+      if (!pl.anchor) pl.anchor = t;
+      else if (t.item === pl.anchor.item) {
+        const a = pl.anchor, it = a.item, dw = this.canvas.width * it.scale, pxPerY = it.h / (it.band.y1 - it.band.y0);
+        const dxPx = (t.note.x - a.note.x) * dw, spPx = a.note.sp * pxPerY;
+        const len = Math.abs(dxPx) / spPx;
+        t = { ...a, note: { ...a.note, x: round4(dxPx < 0 ? t.note.x : a.note.x), len: len < 1.5 ? 3 : Math.round(len * 100) / 100 } };
+      } else t = pl.anchor;
+    }
     pl.target = t;
     if (!t) return;
     const it = t.item, W = c.width, dw = W * it.scale, dx = (W - dw) / 2, m = this.mapper(it, dx, dw);
@@ -1660,9 +1791,9 @@ export class Viewer {
     toast('Kopiert – jetzt an die Zielstelle tippen');
   }
 
-  pasteTarget(cx, cy) {
+  pasteTarget(cx, cy, clip) {
     const p = this.hit(cx, cy - FINGER_OFFSET);
-    const cb = this.clipboard;
+    const cb = clip || this.clipboard;
     if (!p || !cb) return null;
     const it = p.item, b = it.band;
     const dw = this.canvas.width * it.scale;
@@ -1677,6 +1808,173 @@ export class Viewer {
       if (st2 && Math.abs(st2.top - curTop) < st2.sp * 3) y = st2.top - cb.staffOff * h;
     }
     return { bookId: p.bookId, item: it, note: { type: 'img', page: p.page, x: round4(x), y: round4(y), w: round4(w), ar: cb.ar, src: cb.src } };
+  }
+
+  // Einfügen: über die Stelle legen oder die Zeile auseinanderschieben und dazwischensetzen
+  async pasteAsk(t) {
+    // breiter Ausschnitt (ganze Zeile): zwischen die Zeilen; schmaler (z. B. ein Takt): seitlich in die Zeile
+    const wide = t.note.w >= 0.6;
+    const how = await dialog({
+      title: 'Einfügen',
+      body: el('div', {},
+        el('p', {}, '„Überdecken“ legt den kopierten Bereich über die Stelle.'),
+        wide
+          ? el('p', {}, '„Zwischen die Zeilen“ schiebt die Zeilen darüber und darunter auseinander und setzt die kopierte Zeile dazwischen. Reicht der Platz auf der Seite nicht, wird der Rest der Seite etwas kleiner.')
+          : el('p', {}, '„Dazwischen“ schiebt die Zeile an dieser Stelle auseinander und setzt ihn ein. Damit die Zeile gleich breit bleibt, wird sie dafür etwas schmaler gestaucht.')),
+      buttons: [{ label: 'Abbrechen', value: null }, { label: 'Überdecken', value: 'over' },
+        wide ? { label: 'Zwischen die Zeilen', value: 'rows', primary: true } : { label: 'Dazwischen', value: 'insert', primary: true }],
+    });
+    if (!how) { this.render(); return; }
+    if (how === 'over') { await this.addNote(t.bookId, t.note, { cb: this.clipboard }); return; }
+    try { how === 'rows' ? await this.pasteRows(t) : await this.pasteInsert(t); } catch (err) { console.error(err); toast('Einfügen ging nicht – bitte „Überdecken“ verwenden'); this.render(); }
+  }
+
+  // Ganze Zeile zwischen zwei Zeilen setzen: alles darunter rückt nach unten (notfalls etwas verkleinert)
+  async pasteRows(t, cb = this.clipboard, moved) {
+    const n = t.note;
+    const bands = await getBands(t.bookId, n.page);
+    const { canvas, W, H } = await pageCanvasWithNotes(t.bookId, n.page, 1400, this);
+    const nh = (n.w * n.ar * W) / H;                     // Höhe der kopierten Zeile (Anteil der Seitenhöhe)
+    const mid = n.y + nh / 2;
+    // Einfügestelle: die Zeilengrenze, die der Mitte der hingezogenen Zeile am nächsten ist
+    const cuts = [...bands.map((b) => b.y0), bands[bands.length - 1].y1];
+    const yi = cuts.reduce((a, c) => (Math.abs(c - mid) < Math.abs(a - mid) ? c : a), cuts[0]);
+    const bottom = Math.max(yi, bands[bands.length - 1].y1);  // Ende des Inhalts
+    const limit = Math.max(bottom, 0.975);                    // so weit darf der Inhalt nach unten reichen
+    const k = Math.min(1, (limit - yi) / (nh + (bottom - yi)));
+    const top = Math.round(yi * H), regH = H - top;
+    const out = document.createElement('canvas');
+    out.width = W; out.height = Math.max(1, regH);
+    const oc = out.getContext('2d');
+    oc.fillStyle = '#fff'; oc.fillRect(0, 0, W, regH);
+    oc.imageSmoothingQuality = 'high';
+    // waagerecht zur Seitenmitte hin verkleinern, wenn k < 1
+    const X = (x) => (0.5 + (x - 0.5) * k) * W;
+    const im = this.getImg(n.src) || (await this.loadImg(n.src), this.getImg(n.src));
+    const ph = nh * H * k;
+    if (im) oc.drawImage(im, X(n.x), 0, n.w * W * k, ph);
+    const restH = Math.round((bottom - yi) * H);
+    if (restH > 0) oc.drawImage(canvas, 0, top, W, restH, X(0), ph, W * k, restH * k);
+    const src = out.toDataURL('image/png');
+    await this.loadImg(src);
+    const id = newId();
+    const x0 = X(n.x) / W;
+    await this.addNote(t.bookId, { id, type: 'img', page: n.page, x: 0, y: round4(yi), w: 1, ar: regH / W, src },
+      { mode: 'rows', t, cb, hot: { x0, x1: x0 + n.w * k, y0: yi, y1: yi + nh * k } });
+    // Zeilen der umgebauten Seite neu erkennen, damit Blättern, Einrasten und Zeilenmodus passen
+    const { canvas: neu } = await pageCanvasWithNotes(t.bookId, n.page, 1400, this);
+    await setBandFix(t.bookId, n.page, id, mergeSystems(detectBands(deskew(neu)), bands));
+    await this.rebuildHere();
+    if (!moved) toast(k < 1 ? 'Zeile eingefügt – der Rest der Seite wurde etwas verkleinert. ↶ macht es rückgängig.' : 'Zeile eingefügt. ↶ macht es rückgängig.', 3500);
+  }
+
+  async pasteInsert(t, cb = this.clipboard, moved) {
+    const n = t.note, b = t.item.band;
+    const { canvas, W, H } = await pageCanvasWithNotes(t.bookId, n.page, 1400, this);
+    // senkrechter Bereich: die ganze Zeile (Band), mindestens so hoch wie der eingefügte Bereich
+    const nh = (n.w * n.ar * W) / H;            // Höhe des Eingefügten als Anteil der Seitenhöhe
+    const y0 = Math.max(0, Math.min(b.y0, n.y)), y1 = Math.min(1, Math.max(b.y1, n.y + nh));
+    // waagerechter Bereich: von Anfang bis Ende der Notenlinien
+    const st = nearestStaff(b, n.y + nh / 2) || stavesOf(b)[0];
+    let L = 0.03, R = 0.97;
+    if (st) {
+      const row = Math.round(st.top * H), ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const d = ctx.getImageData(0, Math.max(0, row - 1), W, 3).data;
+      const dark = (x) => [0, 1, 2].some((r) => { const i = (r * W + x) * 4; return d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11 < 185; });
+      let a = -1, z = -1;
+      for (let x = 0; x < W; x++) if (dark(x)) { if (a < 0) a = x; z = x; }
+      if (a >= 0 && z - a > W * 0.3) { L = a / W; R = (z + 1) / W; }
+    }
+    const xi = Math.min(R, Math.max(L, n.x));   // Einfügestelle
+    const px = (v) => Math.round(v * W), py = (v) => Math.round(v * H);
+    const lw = px(xi) - px(L), rw = px(R) - px(xi), iw = Math.max(1, px(n.w)), hh = Math.max(1, py(y1) - py(y0));
+    // erst in voller Breite zusammensetzen, dann auf die alte Zeilenbreite stauchen
+    const wide = document.createElement('canvas');
+    wide.width = lw + iw + rw; wide.height = hh;
+    const wc = wide.getContext('2d');
+    wc.fillStyle = '#fff'; wc.fillRect(0, 0, wide.width, hh);
+    if (lw > 0) wc.drawImage(canvas, px(L), py(y0), lw, hh, 0, 0, lw, hh);
+    if (rw > 0) wc.drawImage(canvas, px(xi), py(y0), rw, hh, lw + iw, 0, rw, hh);
+    // Hintergrund der Lücke: eine möglichst leere senkrechte Spalte nahe der Einfügestelle (nur Notenlinien)
+    // über die ganze Lücke wiederholen – so laufen die Linien auch über und unter dem Eingefügten weiter
+    {
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const x0 = Math.max(px(L), px(xi) - 40), x1 = Math.min(px(R) - 1, px(xi) + 40);
+      const d = ctx.getImageData(x0, py(y0), x1 - x0 + 1, hh).data, cw = x1 - x0 + 1;
+      let bestX = px(xi), bestInk = Infinity;
+      for (let i = 0; i < cw; i++) {
+        let ink = 0;
+        for (let yy = 0; yy < hh; yy++) { const k = (yy * cw + i) * 4; if (d[k] * 0.3 + d[k + 1] * 0.59 + d[k + 2] * 0.11 < 185) ink++; }
+        if (ink < bestInk) { bestInk = ink; bestX = x0 + i; }
+      }
+      for (let i = 0; i < iw; i++) wc.drawImage(canvas, bestX, py(y0), 1, hh, lw + i, 0, 1, hh);
+    }
+    const im = this.getImg(n.src) || (await this.loadImg(n.src), this.getImg(n.src));
+    if (im) {
+      wc.save(); wc.globalCompositeOperation = 'multiply';   // weißer Grund des Kopierten deckt die Linien nicht ab
+      wc.drawImage(im, lw, py(n.y) - py(y0), iw, Math.round(iw * n.ar));
+      wc.restore();
+    }
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, px(R) - px(L)); out.height = hh;
+    const oc = out.getContext('2d');
+    oc.imageSmoothingQuality = 'high';
+    oc.drawImage(wide, 0, 0, out.width, hh);
+    const src = out.toDataURL('image/png');
+    await this.loadImg(src);
+    const sc = out.width / wide.width, hx = L + (lw * sc) / W;
+    await this.addNote(t.bookId, { type: 'img', page: n.page, x: round4(L), y: round4(y0), w: round4(R - L), ar: hh / out.width, src },
+      { mode: 'insert', t, cb, hot: { x0: hx, x1: hx + (iw * sc) / W, y0: n.y, y1: n.y + nh } });
+    if (!moved) toast('Eingefügt – die Zeile wurde auseinandergeschoben. ↶ macht es rückgängig.', 3500);
+  }
+
+  // Zeile (Notensystem) entfernen: alles darunter rückt nach oben, unten bleibt weißer Rand
+  async removeRow(p) {
+    const bands = await getBands(p.bookId, p.page);
+    const i = bands.findIndex((b) => p.y >= b.y0 && p.y <= b.y1);
+    if (i < 0) return;
+    if (bands.length < 2) { toast('Die Seite hat nur diese eine Zeile'); return; }
+    const b = bands[i];
+    // Zeile rot hervorheben, dann nachfragen
+    const ctx = this.ctx, W0 = this.canvas.width;
+    ctx.save(); ctx.fillStyle = 'rgba(200,40,40,0.18)';
+    for (const it of this.layout.items) {
+      if (it.band.page !== p.page || it.band.bookId !== p.bookId) continue;
+      const a = Math.max(b.y0, it.band.y0), z = Math.min(b.y1, it.band.y1);
+      if (z <= a) continue;
+      const m = this.mapper(it, 0, W0);
+      ctx.fillRect(0, m.y(a), W0, m.y(z) - m.y(a));
+    }
+    ctx.restore();
+    const ok = await dialog({
+      title: 'Zeile entfernen',
+      body: el('p', {}, 'Die markierte Zeile entfernen? Die Zeilen darunter rücken nach oben. ↶ macht es rückgängig.'),
+      buttons: [{ label: 'Abbrechen', value: false }, { label: 'Entfernen', value: true, primary: true }],
+    });
+    if (!ok) { this.render(); return; }
+    const { canvas, W, H } = await pageCanvasWithNotes(p.bookId, p.page, 1400, this);
+    const top = Math.round(b.y0 * H), cut = Math.round(b.y1 * H), regH = H - top;
+    const out = document.createElement('canvas');
+    out.width = W; out.height = Math.max(1, regH);
+    const oc = out.getContext('2d');
+    oc.fillStyle = '#fff'; oc.fillRect(0, 0, W, regH);
+    if (H - cut > 0) oc.drawImage(canvas, 0, cut, W, H - cut, 0, 0, W, H - cut);
+    const src = out.toDataURL('image/png');
+    await this.loadImg(src);
+    const id = newId();
+    await this.addNote(p.bookId, { id, type: 'img', page: p.page, x: 0, y: round4(b.y0), w: 1, ar: regH / W, src }, false);
+    // Zeilen der Seite: die entfernte fällt weg, die folgenden rücken um ihre Höhe nach oben
+    const d = b.y1 - b.y0;
+    const up = (v) => v - d;
+    const neu = [...bands.slice(0, i), ...bands.slice(i + 1).map((q) => ({
+      ...q, y0: up(q.y0), y1: up(q.y1), staffTop: up(q.staffTop), staffBottom: up(q.staffBottom),
+      ...(q.lines ? { lines: q.lines.map(([a, z]) => [up(a), up(z)]) } : {}),
+    }))];
+    // Lücke schließen: die Zeile davor reicht bis zur nachgerückten
+    if (i > 0 && i < bands.length - 1) neu[i - 1] = { ...neu[i - 1], y1: neu[i].y0 };
+    await setBandFix(p.bookId, p.page, id, neu);
+    await this.rebuildHere();
+    toast('Zeile entfernt – der Rest ist nachgerückt. ↶ macht es rückgängig.', 3500);
   }
 
   getImg(src) {
@@ -1694,12 +1992,192 @@ export class Viewer {
     await Promise.all(notes.filter((n) => n.type === 'img').map((n) => this.loadImg(n.src)));
   }
 
-  async addNote(bookId, note) {
+  async addNote(bookId, note, movable) {
     const book = this.books.get(bookId);
     if (!book.notes) book.notes = [];
-    book.notes.push({ id: newId(), ...note });
+    const n = { id: newId(), ...note };
+    book.notes.push(n);
+    // Zeichen, Sprungzeichen und Eingefügtes bleiben verschiebbar, bis das nächste gesetzt oder das Werkzeug gewechselt wird
+    if (movable !== false && (n.type === 'stamp' || n.type === 'nav' || n.type === 'img')) {
+      this.movable = { bookId, id: n.id, kind: n.type, ...(movable && typeof movable === 'object' ? movable : {}) };
+    }
     await this.save(book);
     if (note.type === 'nav') await this.rebuildHere(); else await this.render();
+  }
+
+  // ---------- Original-Bücher schützen ----------
+  isOriginal(bookId) {
+    const b = this.books.get(bookId);
+    return !!b && b.kind !== 'heft' && !b.unlocked;   // „Zum Korrigieren freigegeben“ = wie ein Heft
+  }
+  async lockedHint() {
+    if (this._lockOpen) return;
+    this._lockOpen = true;
+    const slId = this.opts && this.opts.kind === 'setlist' && this.opts.setlistId;
+    const canMake = slId && this.onMakeHeft;
+    const v = await dialog({
+      title: 'Original-Notenbuch',
+      body: el('div', {},
+        el('p', {}, 'In den Original-Notenbüchern wird nicht gemalt – so bleiben sie für alle sauber. Erlaubt sind hier Sprungzeichen, Wiederholung, Liedanfang, Kopieren, Vorspielen und Löschen.'),
+        el('p', {}, canMake
+          ? 'Zum Bemalen aus dieser Setlist ein Notenheft anlegen – darin geht alles.'
+          : 'Zum Bemalen eine Setlist anlegen und daraus ein Notenheft machen (Setlisten → „Notenheft“). Hefte & Programme lassen sich immer bemalen.')),
+      buttons: canMake
+        ? [{ label: 'Abbrechen', value: null }, { label: 'Notenheft anlegen', value: 'heft', primary: true }]
+        : [{ label: 'OK', value: null, primary: true }],
+    });
+    this._lockOpen = false;
+    if (v === 'heft') this.onMakeHeft(slId);
+  }
+
+  // ---------- zuletzt Gesetztes anfassen und verschieben ----------
+  // Bildschirmabbildung einer Seite (Canvas-Pixel); bevorzugt die Zeile, in der y liegt
+  pageMap(bookId, page, y) {
+    if (!this.layout) return null;
+    const W = this.canvas.width;
+    let best = null, bd = Infinity;
+    for (const it of this.layout.items) {
+      const b = it.band;
+      if (b.page !== page || b.bookId !== bookId) continue;
+      const d = y < b.y0 ? b.y0 - y : y > b.y1 ? y - b.y1 : 0;
+      if (d < bd) { bd = d; best = it; }
+    }
+    if (!best) return null;
+    const dw = W * best.scale, dx = (W - dw) / 2;
+    return { it: best, dw, pxPerY: best.h / (best.band.y1 - best.band.y0), m: this.mapper(best, dx, dw) };
+  }
+  // Rahmen des Verschiebbaren als Seitenanteile
+  movableBox(mv, n) {
+    if (mv.hot) return mv.hot;
+    const pm = this.pageMap(mv.bookId, n.page, n.y);
+    if (!pm) return null;
+    const { dw, pxPerY } = pm;
+    if (n.type === 'img') return { x0: n.x, x1: n.x + n.w, y0: n.y, y1: n.y + (n.w * dw * n.ar) / pxPerY };
+    if (n.type === 'nav') {
+      const r = navBox(n.kind, n.sp, n.h || 0);
+      const cx = n.x + (r.cx * pxPerY) / dw, cy = n.y + r.cy, rx = (r.r * pxPerY) / dw;
+      return { x0: cx - rx, x1: cx + rx, y0: cy - r.r, y1: cy + r.r };
+    }
+    const sp = n.sp || 0.008, sx = (sp * pxPerY) / dw;   // Linienabstand waagerecht als Seitenbreiten-Anteil
+    if (n.len) return { x0: n.x - sx, x1: n.x + (n.len + 1) * sx, y0: n.y - 2 * sp, y1: n.y + 2 * sp };
+    const bxs = stampInfo(n.stamp).box;
+    if (bxs) return { x0: n.x - bxs[0] * sx, x1: n.x + bxs[0] * sx, y0: n.y - bxs[1] * sp, y1: n.y + bxs[2] * sp };
+    return { x0: n.x - 1.4 * sx, x1: n.x + 1.4 * sx, y0: n.y - 3.6 * sp, y1: n.y + 3.6 * sp };
+  }
+  movableNote() {
+    const mv = this.movable;
+    if (!mv) return null;
+    const book = this.books.get(mv.bookId);
+    const n = book && (book.notes || []).find((x) => x.id === mv.id);
+    return n || null;   // während des Ziehens kurz nicht in der Liste
+  }
+  // trifft der Finger (oder die Stelle über dem Finger) das zuletzt Gesetzte?
+  movableAt(cx, cy) {
+    const n = this.movableNote();
+    if (!n) return false;
+    const bx = this.movableBox(this.movable, n);
+    if (!bx) return false;
+    const dpr = this.dpr || 1;
+    for (const off of [0, FINGER_OFFSET]) {
+      const p = this.screenToPage(cx, cy - off);
+      if (!p || p.page !== n.page || p.bookId !== this.movable.bookId) continue;
+      const pm = this.pageMap(this.movable.bookId, n.page, p.y);
+      if (!pm) continue;
+      const tx = (18 * dpr) / pm.dw, ty = (18 * dpr) / pm.pxPerY;
+      if (p.x >= bx.x0 - tx && p.x <= bx.x1 + tx && p.y >= bx.y0 - ty && p.y <= bx.y1 + ty) return true;
+    }
+    return false;
+  }
+  // Bildschirmpunkt (Client-Koordinaten), an dem der Finger stehen müsste, damit es genau an seinem Platz bleibt
+  movableAnchor(mv, orig) {
+    let x, y;
+    const src = mv.t ? mv.t.note : orig;
+    if (src.type === 'img') {
+      const pm = this.pageMap(mv.bookId, src.page, src.y);
+      if (!pm) return null;
+      x = src.x + src.w / 2; y = src.y + (src.w * pm.dw * src.ar) / pm.pxPerY / 2;
+    } else if (src.type === 'nav') { x = src.x; y = src.y + (src.h || 0) / 2; }
+    else { x = src.x; y = src.y; }
+    const pm = this.pageMap(mv.bookId, src.page, y);
+    if (!pm) return null;
+    const r = this.canvas.getBoundingClientRect(), dpr = this.dpr || 1;
+    return { x: r.left + pm.m.x(x) / dpr, y: r.top + pm.m.y(y) / dpr + FINGER_OFFSET };
+  }
+  movingTarget(m, cx, cy) {
+    const { mv, orig } = m, X = cx + m.dx, Y = cy + m.dy;
+    if (orig.type === 'stamp') {
+      const t = this.stampTarget(X, Y, orig.stamp);
+      if (!t) return null;
+      t.note.down = orig.down;
+      if (orig.len) t.note.len = orig.len; else delete t.note.len;
+      return t;
+    }
+    if (orig.type === 'nav') return this.navTarget(X, Y, orig.kind);
+    const base = mv.t ? mv.t.note : orig;
+    const cb = mv.cb || {};
+    return this.pasteTarget(X, Y, { src: base.src, ar: base.ar, w: base.w, staffOff: cb.staffOff != null ? cb.staffOff : null, spW: null });
+  }
+  cancelMove(m) {
+    this.books.get(m.mv.bookId).notes.splice(m.index, 0, m.orig);
+    fixHidden.delete(m.mv.id);
+    if (m.mv.mode === 'rows') { forgetBands(m.mv.bookId); this.rebuildHere(); } else this.render();
+  }
+  async finishMove(pl) {
+    const m = pl.moving, { mv, orig } = m, t = pl.target;
+    fixHidden.delete(mv.id);
+    if (!t || t.bookId !== mv.bookId) { this.cancelMove(m); return; }
+    const book = this.books.get(mv.bookId);
+    if (!mv.mode) {
+      book.notes.splice(m.index, 0, { ...orig, ...t.note, id: orig.id });
+      await this.save(book);
+      if (orig.type === 'nav') await this.rebuildHere(); else await this.render();
+      return;
+    }
+    // eingeschobener Takt / eingeschobene Zeile: alte Einfügung weg, an der neuen Stelle neu einschieben
+    const n0 = this.undoStack.length;
+    await this.save(book);                 // Entfernen (gehört mit dem Neu-Einschieben zu einem Schritt)
+    forgetBands(mv.bookId);
+    try {
+      if (mv.mode === 'rows') await this.pasteRows(t, mv.cb, true); else await this.pasteInsert(t, mv.cb, true);
+    } catch (err) {
+      console.error(err);
+      book.notes.splice(m.index, 0, orig);
+      await this.save(book);
+      toast('Verschieben ging nicht');
+    }
+    // die Schritte zu einem zusammenfassen
+    if (this.undoStack.length > n0 + 1) {
+      const last = this.undoStack.pop(), first = this.undoStack[n0];
+      while (this.undoStack.length > n0 + 1) this.undoStack.pop();
+      first.after = last.after;
+      this.syncUndo();
+    }
+    await this.rebuildHere();
+  }
+  // blauer gestrichelter Rahmen: das lässt sich noch anfassen
+  drawMovable() {
+    const tool = this.edit && this.edit.tool;
+    if (tool !== 'stamp' && tool !== 'paste' && tool !== 'nav') return;
+    const n = this.movableNote();
+    if (!n) return;
+    const bx = this.movableBox(this.movable, n);
+    if (!bx) return;
+    const a = this.pageMap(this.movable.bookId, n.page, bx.y0), z = this.pageMap(this.movable.bookId, n.page, bx.y1);
+    if (!a || !z) return;
+    const ctx = this.ctx, dpr = this.dpr || 1, pad = 4 * dpr;
+    const x0 = a.m.x(bx.x0) - pad, x1 = a.m.x(bx.x1) + pad, y0 = a.m.y(bx.y0) - pad, y1 = z.m.y(bx.y1) + pad;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(30,100,200,0.85)'; ctx.lineWidth = 2 * dpr; ctx.setLineDash([6 * dpr, 4 * dpr]);
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.setLineDash([]);
+    const r = 9 * dpr, hx = x1, hy = y1;
+    ctx.fillStyle = 'rgba(30,100,200,0.9)';
+    ctx.beginPath(); ctx.arc(hx, hy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(hx - r * 0.55, hy); ctx.lineTo(hx + r * 0.55, hy); ctx.moveTo(hx, hy - r * 0.55); ctx.lineTo(hx, hy + r * 0.55);
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Notiz an einer Stelle finden (oberste zuerst)
@@ -1718,7 +2196,10 @@ export class Viewer {
         const cy = n.y + (n.h || 0) / 2, cx = n.kind.startsWith('volta') ? n.x + 4 * n.sp * pxPerY / dw : n.x;
         if (Math.hypot((cx - p.x) * dw, (cy - p.y) * pxPerY) < Math.max(tol, 3.5 * n.sp * pxPerY)) return i;
       } else if (n.type === 'stamp') {
-        if (Math.hypot((n.x - p.x) * dw, (n.y - p.y) * pxPerY) < Math.max(tol, 1.6 * n.sp * pxPerY)) return i;
+        const cx = n.len ? n.x + (n.len * n.sp * pxPerY) / dw / 2 : n.x;
+        if (Math.hypot((cx - p.x) * dw, (n.y - p.y) * pxPerY) < Math.max(tol, (stampInfo(n.stamp).box ? 2.4 : 1.6) * n.sp * pxPerY, n.len ? n.len * n.sp * pxPerY / 2 : 0)) return i;
+      } else if (n.type === 'rub' && n.box) {
+        if (p.x >= n.box.x && p.x <= n.box.x + n.box.w && p.y >= n.box.y && p.y <= n.box.y + n.box.h) return i;
       } else if (n.type === 'cover') {
         if (pointInPoly([p.x, p.y], n.poly)) return i;
       } else if (n.type === 'rect') {
@@ -1881,6 +2362,8 @@ export class Viewer {
         await this.rebuild({ range: this.stream.segments[it.cursor.seg].rangeIdx, pos: { page: it.band.page, y: it.band.y0 } });
       } else await this.render();
       toast(`Abschnitt ${nums.join(',')} gesetzt`);
+    } else if (tool === 'rowdel') {
+      await this.removeRow(p);
     } else if (tool === 'erase') {
       await this.eraseAt(p, book);
     } else if (tool === 'text') {
@@ -2009,7 +2492,8 @@ export class Viewer {
       const n = book.notes[ni];
       book.notes.splice(ni, 1);
       await this.save(book);
-      if (n.type === 'nav') await this.rebuildHere(); else await this.render();
+      if (n.type === 'img' && n.w === 1 && n.x === 0) forgetBands(book.id);   // eingefügte Zeile: alte Zeilen wieder
+      if (n.type === 'nav' || (n.type === 'img' && n.w === 1)) await this.rebuildHere(); else await this.render();
       toast({ pen: 'Stiftstrich', hl: 'Markierung', rub: 'Radierung', rect: 'Abdeckung', text: 'Text', stamp: 'Zeichen', img: 'Eingefügter Bereich', nav: 'Sprungzeichen', cover: 'Abdeckung' }[n.type] + ' gelöscht');
       return;
     }
@@ -2093,6 +2577,25 @@ function stavesOf(band) {
   return groups.filter((g) => g.length >= 4).map((g) => ({ top: g[0], bottom: g[g.length - 1], n: g.length, sp: (g[g.length - 1] - g[0]) / (g.length - 1) }));
 }
 
+// Nach dem Umbau einer Seite: Systeme, die vorher zusammengehörten (z. B. Diskant + Bass mit Klammer),
+// aber nach dem Verkleinern einzeln erkannt wurden, wieder zu einer Zeile verbinden
+function mergeSystems(bands, before) {
+  const counts = before.map((b) => stavesOf(b).length).filter((n) => n > 0);
+  if (!counts.length) return bands;
+  const freq = new Map();
+  for (const n of counts) freq.set(n, (freq.get(n) || 0) + 1);
+  const per = [...freq.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  const out = [];
+  for (const b of bands) {
+    const last = out[out.length - 1];
+    const nl = last ? stavesOf(last).length : 0, nb = stavesOf(b).length;
+    if (last && nl > 0 && nb > 0 && nl < per && nl + nb <= per) {
+      out[out.length - 1] = { ...last, y1: b.y1, staffBottom: b.staffBottom, lines: [...(last.lines || []), ...(b.lines || [])] };
+    } else out.push({ ...b });
+  }
+  return out;
+}
+
 // Nächstes Notensystem zu einer Höhe y innerhalb eines Bands
 function nearestStaff(band, y) {
   let best = null, bestD = Infinity;
@@ -2109,14 +2612,33 @@ function bandBefore(b, pos) {
   return b.page < pos.page || (b.page === pos.page && (b.staffTop + b.staffBottom) / 2 < pos.y);
 }
 
-// Marker-Strich begradigen: waagerecht oder senkrecht, je nach Hauptrichtung.
-// pts in Seitenanteilen; dw/pxPerY rechnen in Bildschirm-Pixel um (für den Richtungsvergleich).
+// Marker-Strich begradigen: waagerecht oder senkrecht, je nach Hauptrichtung – oder als Winkel
+// (ein waagerechtes und ein senkrechtes Stück), wenn der Strich deutlich um eine Ecke geht.
+// pts in Seitenanteilen; dw/pxPerY rechnen in Bildschirm-Pixel um (für Richtung und Abstände).
 function straighten(pts, dw, pxPerY) {
-  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const med = (a) => [...a].sort((p, q) => p - q)[Math.floor(a.length / 2)];
-  if ((x1 - x0) * dw >= (y1 - y0) * pxPerY) { const y = med(ys); return [[x0, y], [x1, y]]; }
-  const x = med(xs); return [[x, y0], [x, y1]];
+  const one = (ps) => {
+    const xs = ps.map((p) => p[0]), ys = ps.map((p) => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    return (x1 - x0) * dw >= (y1 - y0) * pxPerY ? { h: true, v: med(ys), a: x0, b: x1 } : { h: false, v: med(xs), a: y0, b: y1 };
+  };
+  const single = (s) => (s.h ? [[s.a, s.v], [s.b, s.v]] : [[s.v, s.a], [s.v, s.b]]);
+  if (pts.length < 3) return single(one(pts));
+  // Ecke: der Punkt mit dem größten Abstand von der Verbindung Anfang–Ende
+  const P = pts.map(([x, y]) => [x * dw, y * pxPerY]);
+  const [ax, ay] = P[0], [bx, by] = P[P.length - 1];
+  const len = Math.hypot(bx - ax, by - ay) || 1;
+  let k = 0, best = 0;
+  P.forEach(([x, y], i) => { const d = Math.abs((bx - ax) * (ay - y) - (ax - x) * (by - ay)) / len; if (d > best) { best = d; k = i; } });
+  const leg = (i, j) => Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]);
+  const MIN = 30;   // Bildschirm-Pixel: beide Schenkel und die Auslenkung müssen deutlich sein
+  if (best < MIN || leg(0, k) < MIN || leg(k, P.length - 1) < MIN) return single(one(pts));
+  const s1 = one(pts.slice(0, k + 1)), s2 = one(pts.slice(k));
+  if (s1.h === s2.h) return single(one(pts));   // beide Stücke gleich gerichtet: kein Winkel
+  const first = pts[0], last = pts[pts.length - 1];
+  // Ecke = Schnittpunkt der beiden Geraden
+  if (s1.h) return [[first[0], s1.v], [s2.v, s1.v], [s2.v, last[1]]];
+  return [[s1.v, first[1]], [s1.v, s2.v], [last[0], s2.v]];
 }
 
 // Bearbeitbarer Stand eines Buchs (für Rückgängig/Wiederholen)

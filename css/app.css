@@ -51,7 +51,7 @@ h2 { font-size: 1.2rem; margin: 0 0 .8rem; }
 /* Bibliothek */
 #library { max-width: 980px; margin: 0 auto; padding: 16px 16px 60px; }
 .lib-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 8px 0 16px; }
-.lib-actions { display: flex; gap: 10px; }
+.lib-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .tabs { display: flex; gap: 6px; border-bottom: 2px solid var(--line); margin-bottom: 14px; }
 .tab { font: inherit; background: none; border: none; padding: .7rem 1.1rem; min-height: 48px; color: var(--muted); border-bottom: 3px solid transparent; margin-bottom: -2px; cursor: pointer; }
 .tab.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
@@ -379,3 +379,31 @@ body.pm-open { overflow: hidden; }
 .share-list { list-style: none; margin: 8px 0; padding: 0; max-height: 40vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .share-list li { padding: 4px 8px; border-bottom: 1px solid var(--line); }
 .share-list li:last-child { border-bottom: 0; }
+
+/* großes Zeichenfeld im Vorbereiten: Gruppen nebeneinander, solange Platz ist */
+.swatches.stamps.big { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 14px; width: 100%; margin: 0; }
+.stamp-group { display: inline-flex; flex-wrap: wrap; gap: 3px; align-items: center; }
+.stamp-glabel { font-size: .72rem; color: #7a6a50; margin-right: 2px; }
+.swatches.stamps.big .stamp-btn { width: 38px; height: 38px; }
+.swatches.stamps.big .btn.small { min-height: 36px; }
+
+/* Malwerkzeuge im Original-Notenbuch gesperrt */
+.btn.locked { opacity: .45; }
+
+/* Freigegebenes Original, Regal sortieren */
+.cover-badge.unlocked { background: #2e7d32; top: auto; bottom: 6px; }
+.shelf-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.shelf-sort { font-weight: 500; }
+.shelf-hint { color: var(--muted); font-size: .85rem; margin: 0 0 8px; }
+.shelf.sorting .book { touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.shelf.sorting .book .slot { animation: wackeln .35s ease-in-out infinite alternate; }
+.shelf.sorting .book.dragging { opacity: .6; cursor: grabbing; }
+.shelf.sorting .book.dragging .slot { animation: none; transform: scale(1.05); }
+@keyframes wackeln { from { transform: rotate(-1deg); } to { transform: rotate(1deg); } }
+
+/* Hilfe (Handbuch) */
+.help { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; background: #fffaf0; }
+.help-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: calc(8px + env(safe-area-inset-top)) 14px 8px; background: #3b3226; color: #fff8ea; }
+.help-bar b { font-size: 1.05rem; }
+.help iframe { flex: 1; width: 100%; border: 0; background: #fffaf0; }

@@ -21,18 +21,19 @@ export async function exportPdf(parts, viewer, onProgress) {
 }
 
 // pages: [{bookId, page, y0, y1, rot}] oder {blank: true}; rot in Grad (0, 90, 180, 270)
-export async function exportPages(pages, viewer, onProgress) {
+export async function exportPages(pages, viewer, onProgress, opts = {}) {
   const imgs = [];
   for (let i = 0; i < pages.length; i++) {
     onProgress && onProgress(i, pages.length);
-    imgs.push(await renderWithNotes(pages[i], viewer));
+    imgs.push(await renderWithNotes(pages[i], viewer, opts.skip));
   }
   onProgress && onProgress(pages.length, pages.length);
   return buildPdf(imgs);
 }
 
 // Ganze Seite mit Notizen in eine Leinwand zeichnen
-export async function pageCanvasWithNotes(bookId, page, width, viewer) {
+// skip(n): diese Notizen nicht einbrennen (z. B. Sprungzeichen, die als echte Zeichen mitgehen)
+export async function pageCanvasWithNotes(bookId, page, width, viewer, skip) {
   const book = await getBook(bookId);
   const src = await renderPage(bookId, page, width);
   const W = src.width, H = src.height;
@@ -40,7 +41,7 @@ export async function pageCanvasWithNotes(bookId, page, width, viewer) {
   full.width = W; full.height = H;
   const ctx = full.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(src, 0, 0);
-  const notes = (book.notes || []).filter((n) => n.page === page);
+  const notes = (book.notes || []).filter((n) => n.page === page && !(skip && skip(n)));
   if (notes.length && viewer) {
     await viewer.preloadImages(notes);
     const bands = await getBands(bookId, page).catch(() => []);
@@ -52,12 +53,12 @@ export async function pageCanvasWithNotes(bookId, page, width, viewer) {
   return { canvas: full, ctx, notes, W, H };
 }
 
-async function renderWithNotes(pg, viewer) {
+async function renderWithNotes(pg, viewer, skip) {
   if (pg.blank) {
     const W = EXPORT_WIDTH, h = Math.round(EXPORT_WIDTH * 1.414);
     return { w: W, h, data: await deflate(new Uint8Array(W * h).fill(255)) };
   }
-  const { canvas, notes, W: FW, H } = await pageCanvasWithNotes(pg.bookId, pg.page, EXPORT_WIDTH, viewer);
+  const { canvas, notes, W: FW, H } = await pageCanvasWithNotes(pg.bookId, pg.page, EXPORT_WIDTH, viewer, skip);
   // Ausschnitt (Stückanfang/-ende mitten auf der Seite, geteilte Seite)
   const top = Math.max(0, Math.floor((pg.y0 || 0) * H)), bottom = Math.min(H, Math.ceil((pg.y1 == null ? 1 : pg.y1) * H));
   const ch = Math.max(1, bottom - top);

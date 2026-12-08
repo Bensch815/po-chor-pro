@@ -203,11 +203,19 @@ export function deskew(canvas, phi = skewOf(canvas)) {
 
 // Bänder einer Seite holen (aus dem Cache oder neu berechnen)
 const memo = new Map();
+// Einfügungen, die gerade verschoben werden: ihre umgebauten Zeilen vorübergehend nicht verwenden
+export const fixHidden = new Set();
 export function getBands(bookId, pageNo) {
   const key = bookId + '|' + pageNo;
   if (memo.has(key)) return memo.get(key);
   const p = (async () => {
     const dbKey = `${bookId}|${pageNo}`;
+    // Seite durch „Zwischen die Zeilen einfügen“ umgebaut: eigene Zeilen, solange die Einfügung besteht
+    const fix = await db.get('bands', dbKey + '|fix');
+    if (fix && !fixHidden.has(fix.noteId)) {
+      const book = await db.get('books', bookId);
+      if (book && (book.notes || []).some((n) => n.id === fix.noteId)) return fix.bands;
+    }
     const cached = await db.get('bands', dbKey);
     if (cached && cached.v === VERSION) return cached.bands;
     const canvas = await renderPage(bookId, pageNo, DETECT_WIDTH);
@@ -219,6 +227,12 @@ export function getBands(bookId, pageNo) {
   memo.set(key, p);
   p.catch(() => memo.delete(key));
   return p;
+}
+
+// Zeilen einer umgebauten Seite merken (gehören zur Einfügung noteId; fällt sie weg, gelten wieder die alten)
+export async function setBandFix(bookId, pageNo, noteId, bands) {
+  await db.put('bands', `${bookId}|${pageNo}|fix`, { noteId, bands });
+  memo.delete(bookId + '|' + pageNo);
 }
 
 export function forgetBands(bookId) {
