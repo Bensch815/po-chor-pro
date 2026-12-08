@@ -679,6 +679,7 @@ export class Viewer {
   next() {
     return this.queue(async () => {
       if (!this.top || !this.layout) return;
+      const before = { top: this.top, anchor: this.anchor, shift: this.shift };
       const mode = this.settings.mode;
       let target = null, nextAnchor = null;
       if (mode === 'line') {
@@ -710,6 +711,9 @@ export class Viewer {
         }
       }
       if (!target) { toast('Ende erreicht'); return; }
+      // Verlauf: Zurück zeigt genau die Ansicht von eben (z. B. den Liedanfang mitten auf der Seite)
+      this.history = (this.history || []).slice(-50);
+      this.history.push({ before, to: target });
       const oldSeg = this.top.seg;
       this.top = target; this.anchor = nextAnchor;
       await this.render();
@@ -724,8 +728,16 @@ export class Viewer {
       // 1. orange Wiederholungsmarke davor? → dorthin
       const markTarget = await this.findMarkBack();
       let target = null;
+      const h = this.history && this.history[this.history.length - 1];
       if (markTarget) {
         target = markTarget; this.shift = null;
+      } else if (h && sameCursor(h.to, this.top)) {
+        // eben vorwärts geblättert → genau die vorige Ansicht wieder zeigen
+        this.history.pop();
+        this.top = h.before.top; this.anchor = h.before.anchor; this.shift = h.before.shift;
+        await this.render();
+        this.saveLastPosSoon();
+        return;
       } else if (this.settings.mode === 'line') {
         target = await this.stream.prev(this.top);
       } else if (this.shift) {
@@ -736,6 +748,7 @@ export class Viewer {
         target = p ? await this.chunkStart(p) : null;
       }
       if (!target) { toast('Anfang erreicht'); return; }
+      this.history = [];
       this.top = target; this.anchor = null;
       await this.render();
       this.saveLastPosSoon();
