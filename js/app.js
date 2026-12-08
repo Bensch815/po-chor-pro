@@ -105,7 +105,7 @@ async function importPack() {
   await refresh();
 }
 import { el, toast, dialog, ask, promptText, keypad } from './ui.js';
-import { exportPdf, exportPages, shareOrDownload, grayPagesToPdf } from './export.js';
+import { exportPdf, exportLayout, layoutParts, shareOrDownload, grayPagesToPdf } from './export.js';
 import { buildScannerPages, canvasToGray } from './spielfolge.js';
 import { egIndex, egHits, egDialog, baseNum, egOfTitle } from './eg.js';
 import { openPageManager } from './pages.js';
@@ -128,7 +128,8 @@ const viewer = new Viewer($('#viewer'), {
 // ---------- Start ----------
 async function init() {
   // In der Android-App stecken alle Dateien schon in der APK: kein Offline-Speicher nötig
-  if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.PoChorNative) {
+  // Im Feeder (PC) liefert der lokale Server die Dateien: auch dort kein Offline-Speicher
+  if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.PoChorNative && !window.PoChorFeeder) {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch((e) => console.warn('SW', e));
   }
   requestPersistence();
@@ -151,6 +152,8 @@ async function init() {
   await refresh();
   dropOldOmr();
   if (window.PoChorNative) { PoChorNative.ready(); setTimeout(() => checkApkUpdate(true), 4000); }
+  // Po-Chor-Pro-Feeder (Windows): Archiv und Register erstellen – nur dort geladen
+  if (window.PoChorFeeder) import('./feeder.js').then((m) => m.initFeeder({ importPdf, applyPack, refresh })).catch((e) => toast('Feeder: ' + e.message, 5000));
 }
 
 // ---------- Android-App: Zurück-Taste und geteilte Dateien ----------
@@ -676,17 +679,11 @@ async function heftFromSetlist(id, open) {
     buttons: [{ label: 'Abbrechen', value: false }, { label: 'Anlegen', value: true, primary: true }],
   });
   if (!ok) return null;
-  const pages = [], starts = [];
-  for (const part of parts) {
-    starts.push({ part, idx: pages.length });
-    const last = part.to.y > 0.001 ? part.to.page : part.to.page - 1;
-    for (let p = part.from.page; p <= last; p++) {
-      pages.push({ bookId: part.bookId, page: p, y0: p === part.from.page ? part.from.y : 0, y1: p === part.to.page ? part.to.y : 1 });
-    }
-  }
+  // gleiche Seiten wie beim PDF: Notenzeilen zusammengesetzt, ein Stück passt möglichst auf eine Seite
+  const pages = await layoutParts(parts);
   let blob, last = 0;
   try {
-    blob = await exportPages(pages, viewer, (i, n) => {
+    blob = await exportLayout(pages, viewer, (i, n) => {
       if (i === 0 || i === n || performance.now() - last > 1500) { last = performance.now(); toast(`Notenheft wird erstellt … ${i}/${n} Seiten`, 1800); }
     }, { skip: (n) => n.type === 'nav' });
   } catch (e) { console.error(e); toast('Notenheft ging nicht: ' + e.message, 4000); return null; }
@@ -694,31 +691,40 @@ async function heftFromSetlist(id, open) {
   if (!heftId) return null;
   const heft = await getBook(heftId);
   // Stücke der Setlist als Register (Nummer = Platz in der Setlist)
-  heft.register = starts.map(({ part, idx }, i) => ({ num: String(i + 1), page: idx + 1, y: 0, ...(part.title ? { title: part.title } : {}) }));
+  heft.register = [];
+  pages.forEach((pg, j) => {
+    if (pg.part == null) return;
+    const part = parts[pg.part];
+    heft.register.push({ num: String(heft.register.length + 1), page: j + 1, y: 0, ...(part.title ? { title: part.title } : {}) });
+  });
   // Sprungzeichen, Wiederholungsmarken, Klammern auf die neuen Seiten umrechnen
+  // (jeder Zeilenstreifen it liegt auf der neuen Seite bei top/hh, waagerecht bei x0 mit Maßstab xs)
   const books = new Map();
   const src = async (bid) => { if (!books.has(bid)) books.set(bid, await getBook(bid)); return books.get(bid); };
-  const inPiece = (pg, page, y) => page === pg.page && y >= pg.y0 - 0.001 && (y < pg.y1 || pg.y1 >= 1);
-  const mapY = (pg, y) => Math.round(((y - pg.y0) / (pg.y1 - pg.y0)) * 10000) / 10000;
+  const strips = pages.flatMap((pg, j) => pg.items.map((it) => ({ ...it, j, ph: pg.h })));
+  const inStrip = (it, page, y) => page === it.page && y >= it.y0 - 0.001 && (y < it.y1 || it.y1 >= 1);
+  const r4 = (v) => Math.round(v * 10000) / 10000;
+  const mapY = (it, y) => r4((it.top + ((y - it.y0) / (it.y1 - it.y0)) * it.hh) / it.ph);
+  const mapX = (it, x) => r4(it.x0 + x * it.xs);
   heft.notes = []; heft.marks = []; heft.brackets = [];
-  for (const [j, pg] of pages.entries()) {
-    const b = await src(pg.bookId);
+  for (const [q0, it] of strips.entries()) {
+    const b = await src(it.bookId);
     if (!b) continue;
-    const k = 1 / (pg.y1 - pg.y0);
+    const k = it.hh / (it.y1 - it.y0) / it.ph;   // Seitenhöhen-Anteile alt → neu
     for (const n of b.notes || []) {
-      if (n.type !== 'nav' || !inPiece(pg, n.page, n.y + (n.h || 0) / 2)) continue;
-      heft.notes.push({ ...n, id: newId(), page: j + 1, y: mapY(pg, n.y), sp: n.sp * k, ...(n.h ? { h: n.h * k } : {}) });
+      if (n.type !== 'nav' || !inStrip(it, n.page, n.y + (n.h || 0) / 2)) continue;
+      heft.notes.push({ ...n, id: newId(), page: it.j + 1, x: mapX(it, n.x), y: mapY(it, n.y), sp: n.sp * k, ...(n.h ? { h: n.h * k } : {}), ...(n.hw ? { hw: n.hw * it.xs } : {}) });
     }
     for (const m of b.marks || []) {
-      if (!m.pts || !m.pts.length || !inPiece(pg, m.page, m.pts[0][1])) continue;
-      heft.marks.push({ ...m, id: newId(), page: j + 1, pts: m.pts.map(([x, y]) => [x, mapY(pg, y)]) });
+      if (!m.pts || !m.pts.length || !inStrip(it, m.page, m.pts[0][1])) continue;
+      heft.marks.push({ ...m, id: newId(), page: it.j + 1, pts: m.pts.map(([x, y]) => [mapX(it, x), mapY(it, y)]) });
     }
     for (const br of b.brackets || []) {
-      if (!br.start || !inPiece(pg, br.start.page, br.start.y)) continue;
-      // Ende im selben oder einem der folgenden Ausschnitte desselben Buchs suchen
-      for (let q = j; q < pages.length && pages[q].bookId === pg.bookId; q++) {
-        if (inPiece(pages[q], br.end.page, br.end.y)) {
-          heft.brackets.push({ ...br, id: newId(), start: { page: j + 1, y: mapY(pg, br.start.y) }, end: { page: q + 1, y: mapY(pages[q], br.end.y) } });
+      if (!br.start || !inStrip(it, br.start.page, br.start.y)) continue;
+      // Ende im selben oder einem der folgenden Streifen desselben Buchs suchen
+      for (let q = q0; q < strips.length && strips[q].bookId === it.bookId; q++) {
+        if (inStrip(strips[q], br.end.page, br.end.y)) {
+          heft.brackets.push({ ...br, id: newId(), start: { page: it.j + 1, y: mapY(it, br.start.y) }, end: { page: strips[q].j + 1, y: mapY(strips[q], br.end.y) } });
           break;
         }
       }

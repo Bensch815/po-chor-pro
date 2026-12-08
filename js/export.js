@@ -1,8 +1,9 @@
 // PDF-Export: Seiten (oder Ausschnitte) mit eingebrannten Notizen als neue PDF-Datei.
 // Ohne fremde Bibliothek: Jede Seite wird als Graustufenbild (verlustfrei, Flate) eingebettet.
-import { renderPage } from './pdf.js';
+import { renderPage, pageAspect } from './pdf.js';
 import { getBands } from './lines.js';
 import { getBook } from './store.js';
+import { Stream } from './stream.js';
 
 const EXPORT_WIDTH = 1650;   // Pixel pro Seitenbreite (≈ 200 dpi bei A4)
 const PT_WIDTH = 595;        // PDF-Seitenbreite in Punkten (A4)
@@ -10,14 +11,91 @@ const PT_WIDTH = 595;        // PDF-Seitenbreite in Punkten (A4)
 // parts: [{bookId, from:{page,y}, to:{page,y}}] – „to“ ist ausschließlich (y=0 → Seite davor endet)
 // viewer: für das Zeichnen der Notizen (gleiche Darstellung wie am Bildschirm)
 export async function exportPdf(parts, viewer, onProgress) {
-  const pages = [];
-  for (const part of parts) {
-    const last = part.to.y > 0.001 ? part.to.page : part.to.page - 1;
-    for (let p = part.from.page; p <= last; p++) {
-      pages.push({ bookId: part.bookId, page: p, y0: p === part.from.page ? part.from.y : 0, y1: p === part.to.page ? part.to.y : 1 });
+  return exportLayout(await layoutParts(parts), viewer, onProgress);
+}
+
+const A4 = 1.414;      // Seitenhöhe in Seitenbreiten
+const PAD = 0.02;      // Rand oben/unten
+const GAP = 0.02;      // Abstand zwischen Zeilen verschiedener Originalseiten
+const MIN_SHRINK = 0.82;
+
+// Stücke wie in der Anzeige setzen: die Notenzeilen (Bänder) eines Stücks werden untereinander
+// auf neue Seiten gestellt (Seitenränder fallen weg). Passt ein Stück verkleinert (bis 82 %) auf
+// eine Seite, kommt es ganz darauf – sonst wird zeilenweise umbrochen. Jedes Stück beginnt auf
+// einer neuen Seite. Ergebnis: [{h, part, items:[{bookId, page, y0, y1, x0, xs, top, hh}]}]
+// (alle Maße in Seitenbreiten; part = Index des Stücks, nur auf seiner ersten Seite gesetzt)
+export async function layoutParts(parts) {
+  const out = [];
+  for (const [pi, part] of parts.entries()) {
+    const strips = await partStrips(part);
+    if (!strips.length) continue;
+    let total = 0;
+    strips.forEach((st, i) => { st.gap = i && st.page !== strips[i - 1].page ? GAP : 0; total += st.gap + st.h; });
+    const room = A4 - 2 * PAD;
+    let scale = 1;
+    if (total > room && total * MIN_SHRINK <= room) scale = room / total;
+    let page = null, first = true;
+    for (const st of strips) {
+      const h = st.h * scale;
+      if (page && page.y + st.gap * scale + h > room + PAD) page = null;
+      if (!page) { page = { items: [], y: PAD }; if (first) page.part = pi; first = false; out.push(page); }
+      else page.y += st.gap * scale;
+      const xs = h > room ? scale * room / h : scale;   // einzelne Riesenzeile: auf die Seite einpassen
+      const hh = st.h * xs;
+      page.items.push({ bookId: part.bookId, page: st.page, y0: st.y0, y1: st.y1, x0: (1 - xs) / 2, xs, top: page.y, hh });
+      page.y += hh;
     }
   }
-  return exportPages(pages, viewer, onProgress);
+  for (const p of out) { p.h = Math.max(p.y + PAD, 0.05); delete p.y; }
+  return out;
+}
+
+// Zeilenstreifen eines Stücks (wie der Notenstrom sie zeigt); ohne erkannte Zeilen: Seitenausschnitte
+async function partStrips(part) {
+  const book = await getBook(part.bookId);
+  if (!book) return [];
+  const strips = [];
+  try {
+    const st = new Stream([{ bookId: part.bookId, pages: book.pages, from: part.from, to: part.to }]);
+    for (let c = st.segments.length ? await st.firstOf(0) : null; c; c = await st.next(c)) {
+      const b = await st.band(c);
+      if (b.y1 > b.y0) strips.push({ page: c.page, y0: b.y0, y1: b.y1 });
+    }
+  } catch (e) { console.warn('Zeilen nicht erkannt, ganze Seiten', e); strips.length = 0; }
+  if (!strips.length) {
+    const last = Math.min(part.to.y > 0.001 ? part.to.page : part.to.page - 1, book.pages);
+    for (let p = part.from.page; p <= last; p++) {
+      strips.push({ page: p, y0: p === part.from.page ? part.from.y : 0, y1: p === part.to.page ? part.to.y : 1 });
+    }
+  }
+  for (const s of strips) s.h = (s.y1 - s.y0) * await pageAspect(part.bookId, s.page);
+  return strips;
+}
+
+// Gesetzte Seiten (layoutParts) mit eingebrannten Notizen als PDF
+export async function exportLayout(pages, viewer, onProgress, opts = {}) {
+  const imgs = [];
+  let cache = null;
+  for (let i = 0; i < pages.length; i++) {
+    onProgress && onProgress(i, pages.length);
+    const pg = pages[i];
+    const W = EXPORT_WIDTH, H = Math.round(pg.h * W);
+    const out = document.createElement('canvas');
+    out.width = W; out.height = H;
+    const ctx = out.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+    let color = false;
+    for (const it of pg.items) {
+      const key = it.bookId + '|' + it.page;
+      if (!cache || cache.key !== key) cache = { key, ...(await pageCanvasWithNotes(it.bookId, it.page, W, viewer, opts.skip)) };
+      const sy = it.y0 * cache.H, sh = (it.y1 - it.y0) * cache.H;
+      ctx.drawImage(cache.canvas, 0, sy, cache.W, sh, it.x0 * W, it.top * W, it.xs * W, it.hh * W);
+      color = color || hasColor(cache.notes);
+    }
+    imgs.push(await encode(ctx, W, H, color));
+  }
+  onProgress && onProgress(pages.length, pages.length);
+  return buildPdf(imgs);
 }
 
 // pages: [{bookId, page, y0, y1, rot}] oder {blank: true}; rot in Grad (0, 90, 180, 270)
@@ -70,10 +148,14 @@ async function renderWithNotes(pg, viewer, skip) {
   octx.translate(out.width / 2, out.height / 2);
   octx.rotate((rot * Math.PI) / 180);
   octx.drawImage(canvas, 0, top, FW, ch, -FW / 2, -ch / 2, FW, ch);
-  const W = out.width, h = out.height;
+  return encode(octx, out.width, out.height, hasColor(notes));
+}
+
+// Farbig nur, wenn farbige Notizen auf der Seite sind (sonst Graustufen: kleinere Datei)
+const hasColor = (notes) => notes.some((n) => (n.color && !/^#(111|000)/i.test(n.color)) || n.type === 'img' || n.type === 'nav');
+
+async function encode(octx, W, h, color) {
   const data = octx.getImageData(0, 0, W, h).data;
-  // Farbig nur, wenn farbige Notizen auf der Seite sind (sonst Graustufen: kleinere Datei)
-  const color = notes.some((n) => (n.color && !/^#(111|000)/i.test(n.color)) || n.type === 'img' || n.type === 'nav');
   if (color) {
     const rgb = new Uint8Array(W * h * 3);
     for (let i = 0, j = 0; j < rgb.length; i += 4, j += 3) { rgb[j] = data[i]; rgb[j + 1] = data[i + 1]; rgb[j + 2] = data[i + 2]; }
@@ -160,6 +242,17 @@ async function nativeOut(blob, filename, type) {
 
 export async function shareOrDownload(blob, filename, type = 'application/pdf') {
   if (window.PoChorNative) return nativeOut(blob, filename, type);
+  // Feeder am PC: Speichern-Dialog von Windows statt Teilen
+  if (window.PoChorFeeder && window.showSaveFilePicker) {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: filename });
+      const w = await h.createWritable();
+      await w.write(blob); await w.close();
+      const { toast } = await import('./ui.js');
+      toast(`„${h.name}“ gespeichert`, 3000);
+      return 'saved';
+    } catch (e) { if (e.name === 'AbortError') return 'aborted'; }
+  }
   const file = new File([blob], filename, { type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: filename }); return 'shared'; } catch (e) { if (e.name === 'AbortError') return 'aborted'; }

@@ -407,3 +407,30 @@ body.pm-open { overflow: hidden; }
   padding: calc(8px + env(safe-area-inset-top)) 14px 8px; background: #3b3226; color: #fff8ea; }
 .help-bar b { font-size: 1.05rem; }
 .help iframe { flex: 1; width: 100%; border: 0; background: #fffaf0; }
+
+/* Po-Chor-Pro-Feeder (nur am PC, js/feeder.js) */
+.feeder { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; background: var(--bg); }
+.feeder .help-bar .row { margin: 0; }
+.feeder-root { flex: 1; font-size: .8rem; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feeder-body { flex: 1; overflow: auto; padding: 12px 16px 40px; }
+.feeder-actions { flex-wrap: wrap; align-items: center; gap: 8px; }
+.feeder-path { flex: 1; min-width: 320px; font: inherit; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 8px; }
+.feeder-table { width: 100%; border-collapse: collapse; font-size: .85rem; background: var(--card); border-radius: 10px; overflow: hidden; }
+.feeder-table th { text-align: left; background: #efe7d8; padding: 6px 8px; }
+.feeder-table td { padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: middle; }
+.feeder-table td.num { text-align: right; }
+.feeder-table td.c { text-align: center; }
+.feeder-table td.acts { white-space: nowrap; text-align: right; }
+.feeder-table td.acts .btn { margin-left: 4px; }
+.feeder-table .f-name { font-weight: 600; }
+.feeder-table .meta { color: var(--muted); font-size: .75rem; }
+.feeder-table tr.dup { opacity: .55; }
+.feeder-table .reg-neu, .feeder-table .reg-angefangen { color: var(--blue); font-weight: 600; }
+.feeder-table .reg-leer, .feeder-table .reg-ohne { color: var(--muted); }
+.feeder-job { position: sticky; top: -12px; z-index: 3; box-shadow: 0 2px 8px rgba(0,0,0,.08); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+.feeder-job .row { justify-content: space-between; align-items: center; margin: 0; }
+.feeder-bar { height: 10px; background: #eee3d0; border-radius: 5px; margin-top: 8px; overflow: hidden; }
+.feeder-bar > div { height: 100%; background: var(--accent); transition: width .4s; }
+.feeder-log { max-height: 260px; overflow: auto; font-size: .72rem; background: #faf6ee; padding: 6px; white-space: pre-wrap; }
+body.feeder-busy .feeder-body .btn { pointer-events: none; opacity: .6; }
+.feeder-table .btn.small { min-height: 30px; padding: .15rem .55rem; font-size: .8rem; }
